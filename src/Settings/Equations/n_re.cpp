@@ -144,6 +144,10 @@ void SimulationGenerator::ConstructEquation_n_re(
 				FVM::BC::PXiExternalLoss::BOUNDARY_FLUID, bc
 			);
 			oqty_terms->n_re_f_hot_flux = xloss;
+            if (s->GetInteger("collisions/kinetic_ee")==OptionConstants::KINETIC_EE_BK_HOT_SELF) {
+                Op_nRE_fHot->AddTerm(new BraamsKarneyTerm(fluidGrid,eqsys->bkAssembly,2));
+                oqty_terms->bkTransfer=eqsys->bkAssembly.get();
+            }
 
 			Op_nRE_fHot->AddBoundaryCondition(xloss);
 		}

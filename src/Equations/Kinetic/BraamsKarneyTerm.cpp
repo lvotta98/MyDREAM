@@ -2,42 +2,43 @@
 #include "DREAM/Constants.hpp"
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/Settings/Settings.hpp"
+#include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
 #include <algorithm>
 using namespace DREAM;
 
 namespace {
     using Vector=BraamsKarney::Vector;
-    Vector faces(FVM::Grid *g,bool pitch) {
-        auto *m=g->GetMomentumGrid(0);
+    Vector faces(FVM::Grid *g,len_t ir,bool pitch) {
+        auto *m=g->GetMomentumGrid(ir);
         const auto *f=pitch?m->GetP2_f():m->GetP1_f();
         return Vector(f,f+(pitch?m->GetNp2():m->GetNp1())+1);
     }
-    void appendVolumes(Vector &v,FVM::Grid *g) {
-        auto *m=g->GetMomentumGrid(0);
+    void appendVolumes(Vector &v,FVM::Grid *g,len_t ir) {
+        auto *m=g->GetMomentumGrid(ir);
         for (len_t j=0;j<m->GetNp2();j++) for (len_t i=0;i<m->GetNp1();i++)
-            v.push_back(g->GetVp(0,i,j)*m->GetDp1(i)*m->GetDp2(j)/(2*M_PI*g->GetVpVol(0)));
+            v.push_back(g->GetVp(ir,i,j)*m->GetDp1(i)*m->GetDp2(j)/(2*M_PI*g->GetVpVol(ir)));
     }
     int pitchCell(const Vector &faces,double x) {
         return std::clamp<int>(std::upper_bound(faces.begin(),faces.end(),x)-faces.begin()-1,0,faces.size()-2);
     }
 }
 
-BKAssembly::BKAssembly(EquationSystem *eq,Settings *s)
+BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rOff)
     : hot(eq->GetHotTailGrid()),runaway(eq->GetRunawayGrid()),
-      ions(s->GetBool("collisions/bk_ions")?eq->GetHotTailCollisionHandler():nullptr),
+      ions(s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_HOT_SELF && s->GetBool("collisions/bk_ions")?eq->GetHotTailCollisionHandler():nullptr),
       hotId(eq->GetUnknownID(OptionConstants::UQTY_F_HOT)),
-      reId(runaway?eq->GetUnknownID(OptionConstants::UQTY_F_RE):hotId),split(hot->GetNCells()),
+      reId(runaway?eq->GetUnknownID(OptionConstants::UQTY_F_RE):hotId),ir(ir),hotOffset(hOff),reOffset(rOff),split(hot->GetMomentumGrid(ir)->GetNCells()),
       logLambda(s->GetReal("collisions/bk_log")) {
-    Vector pf=faces(hot,false), hotPitch=faces(hot,true), rePitch, edges=hotPitch;
-    appendVolumes(volume,hot);
+    Vector pf=faces(hot,ir,false), hotPitch=faces(hot,ir,true), rePitch, edges=hotPitch;
+    appendVolumes(volume,hot,ir);
     if (runaway) {
-        const auto upper=faces(runaway,false);
+        const auto upper=faces(runaway,ir,false);
         if (std::abs(upper.front()-pf.back())>1e-12*pf.back())
             throw SettingsException("BK hot and runaway momentum grids must share their boundary.");
         pf.insert(pf.end(),upper.begin()+1,upper.end());
-        rePitch=faces(runaway,true);
+        rePitch=faces(runaway,ir,true);
         edges.insert(edges.end(),rePitch.begin(),rePitch.end());
-        appendVolumes(volume,runaway);
+        appendVolumes(volume,runaway,ir);
     }
     if (pf.front()!=0) throw SettingsException("The BK domain must include the origin.");
     if (pf.size()<6) throw SettingsException("BK requires at least five combined momentum cells.");
@@ -45,7 +46,7 @@ BKAssembly::BKAssembly(EquationSystem *eq,Settings *s)
     edges.erase(std::unique(edges.begin(),edges.end(),[](double a,double b){return std::abs(a-b)<1e-13;}),edges.end());
     const int modes=s->GetInteger("collisions/bk_modes");
     auto *rg=hot->GetRadialGrid();
-    bool cylinder=rg->GetBmin(0)==rg->GetBmax(0);
+    bool cylinder=rg->GetBmin(ir)==rg->GetBmax(ir);
     const int nq=cylinder?1:s->GetInteger("collisions/bk_orbits");
     if (nq<1) throw SettingsException("BK poloidal quadrature requires at least one point.");
     auto *avg=rg->GetFluxSurfaceAverager();
@@ -53,8 +54,8 @@ BKAssembly::BKAssembly(EquationSystem *eq,Settings *s)
     for (int k=0;k<nq;k++) {
         const double theta=2*M_PI*(k+.5)/nq;
         const auto fg=FVM::FLUXGRIDTYPE_DISTRIBUTION;
-        const double ratio=cylinder?1:avg->BAtTheta(0,theta,fg)/rg->GetBmin(0);
-        const double weight=cylinder?1:avg->JacobianAtTheta(0,theta,fg);
+        const double ratio=cylinder?1:avg->BAtTheta(ir,theta,fg)/rg->GetBmin(ir);
+        const double weight=cylinder?1:avg->JacobianAtTheta(ir,theta,fg);
         Vector local;
         if (cylinder) local=edges;
         else {
@@ -72,6 +73,11 @@ BKAssembly::BKAssembly(EquationSystem *eq,Settings *s)
         if (local.size()<4) throw SettingsException("BK local pitch grid is unresolved at a poloidal node.");
         orbits.push_back({BraamsKarney(pf,local,std::min<int>(modes,local.size()-1)),weight,{},{},{}});
         auto &o=orbits.back();
+        if (!runaway && s->GetInteger("collisions/kinetic_ee")==OptionConstants::KINETIC_EE_BK_HOT_SELF) {
+            if (s->GetInteger("eqsys/f_hot/boundarycondition")!=FVM::BC::PXiExternalLoss::BC_F_0)
+                throw SettingsException("Single-grid suprathermal BK requires the absorbing BC_F_0 outer face.");
+            o.kernel.SetAbsorbingOuterFace();
+        }
         norm+=weight;
         if (s->GetInteger("collisions/kinetic_ee")==OptionConstants::KINETIC_EE_BK_LINEARIZED) {
             double n=s->GetReal("collisions/bk_reference_n"), T=s->GetReal("collisions/bk_reference_T");
@@ -81,33 +87,33 @@ BKAssembly::BKAssembly(EquationSystem *eq,Settings *s)
             o.referenceFlux=o.kernel.Flux(o.reference.data(),logLambda);
         }
         for (double x:o.kernel.Pitch()) for (int i=0;i<(int)pf.size()-1;i++) {
-            const bool upper=i>=(int)hot->GetNp1(0);
+            const bool upper=i>=(int)hot->GetNp1(ir);
             auto *g=upper?runaway:hot;
             const auto &native=upper?rePitch:hotPitch;
-            const int np=g->GetNp1(0), nxi=g->GetNp2(0);
+            const int np=g->GetNp1(ir), nxi=g->GetNp2(ir);
             // Each local pitch interval is the image of an accessible
             // reference-pitch interval. Particle flux integrated over it
             // already includes the pitch Jacobian (d xi/d xi0).
             double x0=cylinder?x:std::copysign(std::sqrt(std::max(0.,1-(1-x*x)/ratio)),x);
             int j=pitchCell(native,x0);
-            if (g->IsNegativePitchTrappedIgnorableCell(0,j)) { x0=-x0; j=pitchCell(native,x0); }
-            const double centre=g->GetMomentumGrid(0)->GetP2(j);
+            if (g->IsNegativePitchTrappedIgnorableCell(ir,j)) { x0=-x0; j=pitchCell(native,x0); }
+            const double centre=g->GetMomentumGrid(ir)->GetP2(j);
             int near=std::clamp(j+(x0>centre?1:-1),0,nxi-1);
-            if (g->IsNegativePitchTrappedIgnorableCell(0,near)) near=j;
-            double fraction=near==j?0:(x0-centre)/(g->GetMomentumGrid(0)->GetP2(near)-centre);
-            const int base=upper ? split+i-hot->GetNp1(0) : i;
+            if (g->IsNegativePitchTrappedIgnorableCell(ir,near)) near=j;
+            double fraction=near==j?0:(x0-centre)/(g->GetMomentumGrid(ir)->GetP2(near)-centre);
+            const int base=upper ? split+i-hot->GetNp1(ir) : i;
             o.samples.push_back({base+j*np,base+near*np,fraction});
         }
     }
     for (auto &o:orbits) o.weight/=norm;
     values.resize(volume.size());
     fieldResidual.resize(volume.size());
-    hotTransfer.resize(hot->GetNp2(0));
-    if (runaway) reTransfer.resize(runaway->GetNp2(0));
+    hotTransfer.resize(hot->GetNp2(ir));
+    if (runaway) reTransfer.resize(runaway->GetNp2(ir));
     rows.resize(volume.size());
 }
 
-void BKAssembly::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temperature) {
+void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temperature) {
     if (!ions) return;
     const auto &p=o.kernel.Momentum(), &x=o.kernel.Pitch();
     const int np=p.size();
@@ -117,8 +123,8 @@ void BKAssembly::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temp
     Vector slowing(np),scatter(np);
     const auto &pf=o.kernel.MomentumFaces(), &xf=o.kernel.PitchFaces();
     for (int i=0;i<np;i++) {
-        if (i) slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(0,pf[i],logLambda);
-        scatter[i]=ions->GetNuD()->evaluateIonAndBoundAtP(0,p[i],logLambda);
+        if (i) slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(ir,pf[i],logLambda);
+        scatter[i]=ions->GetNuD()->evaluateIonAndBoundAtP(ir,p[i],logLambda);
     }
     for (auto &face:f) {
         int i=face.right%np,j=face.right/np;
@@ -140,18 +146,18 @@ void BKAssembly::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temp
     }
 }
 
-void BKAssembly::Rebuild(FVM::UnknownQuantityHandler *u) {
-    std::copy_n(u->GetUnknownData(hotId),split,values.begin());
-    if (runaway) std::copy_n(u->GetUnknownData(reId),runaway->GetNCells(),values.begin()+split);
+void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
+    std::copy_n(u->GetUnknownData(hotId)+hotOffset,split,values.begin());
+    if (runaway) std::copy_n(u->GetUnknownData(reId)+reOffset,volume.size()-split,values.begin()+split);
     for (auto &row:rows) row.clear();
     boundary.clear();
     fieldResidual.assign(volume.size(),0);
     fieldTransfer=0;
-    hotTransfer.assign(hot->GetNp2(0),0);
-    if (runaway) reTransfer.assign(runaway->GetNp2(0),0);
+    hotTransfer.assign(hot->GetNp2(ir),0);
+    if (runaway) reTransfer.assign(runaway->GetNp2(ir),0);
     auto record=[&](int left,int right,double amount) {
-        hotTransfer[left/hot->GetNp1(0)]+=amount;
-        reTransfer[(right-split)/runaway->GetNp1(0)]+=amount;
+        hotTransfer[left/hot->GetNp1(ir)]+=amount;
+        if (right>=split) reTransfer[(right-split)/runaway->GetNp1(ir)]+=amount;
     };
     for (auto &o:orbits) {
         Vector b;
@@ -178,17 +184,17 @@ void BKAssembly::Rebuild(FVM::UnknownQuantityHandler *u) {
                 }
             }
         }
-        AddIons(o,flux,u->GetUnknownData(OptionConstants::UQTY_T_COLD)[0]);
+        AddIons(o,flux,u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir]);
         for (const auto &face:flux) {
-            int left=o.samples[face.left].cell, right=o.samples[face.right].cell;
+            int left=o.samples[face.left].cell, right=face.right<0?-1:o.samples[face.right].cell;
             if (left==right) continue;
-            const bool interface=left<split && right>=split;
+            const bool interface=right<0 || (left<split && right>=split);
             for (auto [k,v]:face.stencil) {
                 const double amount=v*face.area*o.weight;
                 const auto sample=o.samples[k];
                 auto add=[&](int col,double value) {
                     rows[left][col]+=value/volume[left];
-                    rows[right][col]-=value/volume[right];
+                    if (right>=0) rows[right][col]-=value/volume[right];
                     if (interface) {
                         boundary[col]+=2*M_PI*value;
                         record(left,right,2*M_PI*value*values[col]);
@@ -201,19 +207,19 @@ void BKAssembly::Rebuild(FVM::UnknownQuantityHandler *u) {
     }
 }
 
-void BKAssembly::Residual(int row,double *out) const {
-    if (row==2) { out[0]-=Transfer(); return; }
+void BKSurface::Residual(int row,double *out) const {
+    if (row==2) { out[ir]-=Transfer(); return; }
     const int start=row?split:0, end=row?values.size():split;
     for (int i=start;i<end;i++) {
-        out[i-start]+=fieldResidual[i];
-        for (auto [k,v]:rows[i]) out[i-start]+=v*values[k];
+        out[(row?reOffset:hotOffset)+i-start]+=fieldResidual[i];
+        for (auto [k,v]:rows[i]) out[(row?reOffset:hotOffset)+i-start]+=v*values[k];
     }
 }
 
-bool BKAssembly::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
+bool BKSurface::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
     if (col!=hotId && (!runaway || col!=reId)) return false;
     int begin=col==hotId?0:split,end=col==hotId?split:values.size();
-    auto add=[&](int i,int k,double v) {if (k>=begin && k<end) mat->SetElement(i,k-begin,v);};
+    auto add=[&](int i,int k,double v) {if (k>=begin && k<end) mat->SetElement(i+(row==2?ir:row==1?reOffset:hotOffset),k-begin+(col==hotId?hotOffset:reOffset),v);};
     if (row==2) {
         for (auto [k,v]:boundary) add(0,k,-v);
     } else {
@@ -223,11 +229,55 @@ bool BKAssembly::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
     return true;
 }
 
-double BKAssembly::Transfer() const {
+double BKSurface::Transfer() const {
     double flux=fieldTransfer;
     for (auto [k,v]:boundary) flux+=v*values[k];
     return flux;
 }
-len_t BKAssembly::Nonzeros(int row) const {
+len_t BKSurface::Nonzeros(int row) const {
     return row==2 ? volume.size() : std::min<size_t>(volume.size(),64);
+}
+
+BKAssembly::BKAssembly(EquationSystem *eq,Settings *s) {
+    auto *hot=eq->GetHotTailGrid(), *re=eq->GetRunawayGrid();
+    len_t hOffset=0,rOffset=0;
+    surfaces.reserve(hot->GetNr());
+    for (len_t ir=0;ir<hot->GetNr();ir++) {
+        // DREAM's pitch-resolved fluid diagnostics use one multiplicity for all radii.
+        if (hot->GetNp2(ir)!=hot->GetNp2(0) || (re && re->GetNp2(ir)!=re->GetNp2(0)))
+            throw SettingsException("BK requires the same pitch cell count across radii on each grid.");
+        surfaces.emplace_back(eq,s,ir,hOffset,rOffset);
+        hOffset+=hot->GetMomentumGrid(ir)->GetNCells();
+        if (re) rOffset+=re->GetMomentumGrid(ir)->GetNCells();
+    }
+    hotPitch.resize(hot->GetNr()*hot->GetNp2(0));
+    if (re) runawayPitch.resize(re->GetNr()*re->GetNp2(0));
+}
+
+void BKAssembly::Rebuild(FVM::UnknownQuantityHandler *u) {
+    for (size_t ir=0;ir<surfaces.size();ir++) {
+        auto &surface=surfaces[ir];
+        surface.Rebuild(u);
+        for (bool receiver:{false,true}) {
+            const auto &local=surface.PitchTransfer(receiver);
+            auto &packed=receiver?runawayPitch:hotPitch;
+            for (size_t j=0;j<local.size();j++) packed[j*surfaces.size()+ir]=local[j];
+        }
+    }
+}
+
+void BKAssembly::Residual(int row,double *out) const {
+    for (const auto &surface:surfaces) surface.Residual(row,out);
+}
+
+bool BKAssembly::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
+    bool contributes=false;
+    for (const auto &surface:surfaces) contributes|=surface.MatrixElements(row,col,mat);
+    return contributes;
+}
+
+len_t BKAssembly::Nonzeros(int row) const {
+    len_t count=0;
+    for (const auto &surface:surfaces) count=std::max(count,surface.Nonzeros(row));
+    return count;
 }

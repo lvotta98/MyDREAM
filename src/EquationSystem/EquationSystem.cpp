@@ -160,9 +160,13 @@ void EquationSystem::ProcessSystem(const real_t t0) {
         std::vector<double> f(initial,initial+hottailGrid->GetNCells());
         warmCore->Initialize(f.data());
         SetInitialValue(id,f.data(),t0);
-        double temperature=warmCore->Temperature(), energy=warmCore->Energy();
-        SetInitialValue(OptionConstants::UQTY_T_COLD,&temperature,t0);
-        SetInitialValue(OptionConstants::UQTY_W_COLD,&energy,t0);
+        std::vector<double> temperature(hottailGrid->GetNr()),energy(temperature.size());
+        for (len_t ir=0;ir<temperature.size();ir++) {
+            temperature[ir]=warmCore->Temperature(ir);
+            energy[ir]=warmCore->Energy(ir);
+        }
+        SetInitialValue(OptionConstants::UQTY_T_COLD,temperature.data(),t0);
+        SetInitialValue(OptionConstants::UQTY_W_COLD,energy.data(),t0);
     }
 
 	// Set external iterator

@@ -177,7 +177,7 @@ void SimulationGenerator::ConstructEquations(
         pMode = (FVM::MomentQuantity::pThresholdMode)s->GetInteger("eqsys/f_hot/pThresholdMode");
     }
     if (s->GetReal("collisions/p_core")>0) {
-        if (!hottailGrid || hottailGrid->GetNr()!=1 || eqsys->GetHotTailGridType()!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+        if (!hottailGrid || eqsys->GetHotTailGridType()!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
             s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR ||
             s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL)
             throw SettingsException("The three-moment core requires a resolved FULL p,xi grid and nonlinear solver.");

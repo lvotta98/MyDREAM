@@ -18,6 +18,7 @@ namespace DREAM {
             std::vector<std::pair<int,double>> stencil;
         };
         BraamsKarney(Vector momentumFaces, Vector pitchFaces, int modes);
+        void SetAbsorbingOuterFace() { absorbingOuter=true; }
         Potentials SolvePotentials(const double *background) const;
         // Stencils give outward physical flux for a test distribution a.
         std::vector<Face> Flux(const double *background, double coulombLog) const;
@@ -27,6 +28,7 @@ namespace DREAM {
         const Vector& Momentum() const { return p; }
         const Vector& Pitch() const { return x; }
     private:
+        bool absorbingOuter=false;
         Vector pf, xf, p, x, volume, project;
         int np, nx, modes;
         struct Mode {
@@ -38,6 +40,7 @@ namespace DREAM {
             std::array<int,5> index;
             std::array<std::array<double,5>,3> weights;
         };
+        std::vector<Stencil> centreStencil, faceStencil;
         Stencil radialStencil(double point, int centre, int mode) const;
     };
 }

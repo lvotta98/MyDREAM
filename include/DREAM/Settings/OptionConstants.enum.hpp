@@ -247,7 +247,7 @@ enum collqty_lnLambda_type {             // The Coulomb logarithm is...
     COLLQTY_LNLAMBDA_ION_ION=4           // the ion-ion lnLambda, lnL = lnLii
 };
 
-enum kinetic_ee_model { KINETIC_EE_STOCK=1, KINETIC_EE_BK=2, KINETIC_EE_BK_LINEARIZED=3 };
+enum kinetic_ee_model { KINETIC_EE_STOCK=1, KINETIC_EE_BK=2, KINETIC_EE_BK_LINEARIZED=3, KINETIC_EE_BK_HOT_SELF=4 };
 
 enum collqty_collfreq_mode {
     COLLQTY_COLLISION_FREQUENCY_MODE_SUPERTHERMAL=1,      // Collision frequencies given in limit T->0 (except in Coulomb logarithm where T_cold enters)

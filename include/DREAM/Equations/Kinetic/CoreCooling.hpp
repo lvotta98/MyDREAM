@@ -8,17 +8,21 @@ namespace DREAM {
     class CoreCooling : public FVM::EquationTerm {
         double frequency, cutoff, duration, fraction=0;
         template<class Insert> void Elements(Insert insert) const {
-            auto *m=grid->GetMomentumGrid(0);
-            int np=m->GetNp1();
-            for (len_t j=0;j<m->GetNp2();j++) {
-                if (grid->IsNegativePitchTrappedIgnorableCell(0,j)) continue;
-                for (int i=1;i<np && m->GetP1_f(i)<cutoff;i++) {
-                    double p=m->GetP1_f(i), z=1-p*p/(cutoff*cutoff);
-                    double flux=-frequency*fraction*p*z*z*grid->GetVp_f1(0,i,j);
-                    int k=j*np+i;
-                    insert(k-1,k,flux/(grid->GetVp(0,i-1,j)*m->GetDp1(i-1)));
-                    insert(k,k,-flux/(grid->GetVp(0,i,j)*m->GetDp1(i)));
+            len_t offset=0;
+            for (len_t ir=0;ir<grid->GetNr();ir++) {
+                auto *m=grid->GetMomentumGrid(ir);
+                int np=m->GetNp1();
+                for (len_t j=0;j<m->GetNp2();j++) {
+                    if (grid->IsNegativePitchTrappedIgnorableCell(ir,j)) continue;
+                    for (int i=1;i<np && m->GetP1_f(i)<cutoff;i++) {
+                        double p=m->GetP1_f(i), z=1-p*p/(cutoff*cutoff);
+                        double flux=-frequency*fraction*p*z*z*grid->GetVp_f1(ir,i,j);
+                        int k=offset+j*np+i;
+                        insert(k-1,k,flux/(grid->GetVp(ir,i-1,j)*m->GetDp1(i-1)));
+                        insert(k,k,-flux/(grid->GetVp(ir,i,j)*m->GetDp1(i)));
+                    }
                 }
+                offset+=m->GetNCells();
             }
         }
     public:

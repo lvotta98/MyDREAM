@@ -115,12 +115,15 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         grid->GetMomentumGrid(0)->GetNp2() == 1);
     const auto model=s->GetInteger("collisions/kinetic_ee");
     const bool bk=model==OptionConstants::KINETIC_EE_BK || model==OptionConstants::KINETIC_EE_BK_LINEARIZED;
-    if (!bk && model!=OptionConstants::KINETIC_EE_STOCK)
+    const bool hotSelf=model==OptionConstants::KINETIC_EE_BK_HOT_SELF;
+    if (hotSelf && s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_SUPERTHERMAL)
+        throw SettingsException("The additive hot-self operator requires a separate suprathermal population.");
+    if (!bk && !hotSelf && model!=OptionConstants::KINETIC_EE_STOCK)
         throw SettingsException("Unknown kinetic electron collision model.");
-    if (bk) {
-        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || grid->GetNr()!=1 ||
+    if (bk || hotSelf) {
+        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
             !eqsys->HasHotTailGrid() || grid->GetNp2(0)<3 || grid->GetNp1(0)<2)
-            throw SettingsException("BK requires a resolved hot p,xi grid and one radius.");
+            throw SettingsException("BK requires a resolved hot p,xi grid at every radius.");
         if (s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR)
             throw SettingsException("BK requires nonlinear iteration.");
         const auto modes=s->GetInteger("collisions/bk_modes");
@@ -133,7 +136,7 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     const double cooling=s->GetReal("collisions/cooling_rate");
     if (cooling>0 && grid==eqsys->GetHotTailGrid()) {
         double pc=s->GetReal("collisions/cooling_cutoff"),duration=s->GetReal("collisions/cooling_duration");
-        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || grid->GetNr()!=1 || pc<=0 ||
+        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || pc<=0 ||
             pc>grid->GetMomentumGrid(0)->GetP1_f(grid->GetNp1(0)) || duration<=0)
             throw SettingsException("The kinetic cooling pulse requires a positive duration and a cutoff inside the hot p,xi grid.");
         eqn->AddTerm(new CoreCooling(grid,cooling,pc,duration));
@@ -305,9 +308,9 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     }
 
     if (grid==eqsys->GetHotTailGrid() && s->GetReal("collisions/p_core")>0) {
-        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || grid->GetNr()!=1 || grid->GetNp2(0)<3 ||
+        if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || grid->GetNp2(0)<3 ||
             s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR)
-            throw SettingsException("The three-moment warm core requires a pitch-resolved p,xi grid at one radius and nonlinear iteration.");
+            throw SettingsException("The three-moment warm core requires a pitch-resolved p,xi grid and nonlinear iteration.");
         eqsys->warmCore=std::make_shared<WarmCore>(grid,s->GetReal("collisions/p_core"));
     }
     return eqn;

@@ -9,7 +9,7 @@
 namespace DREAM {
     class EquationSystem;
     class Settings;
-    class BKAssembly {
+    class BKSurface {
         using Vector=BraamsKarney::Vector;
         struct Sample {
             int cell, neighbour;
@@ -25,6 +25,7 @@ namespace DREAM {
         FVM::Grid *hot, *runaway;
         CollisionQuantityHandler *ions;
         len_t hotId, reId;
+        len_t ir, hotOffset, reOffset;
         int split;
         double logLambda;
         Vector volume, values, fieldResidual, hotTransfer, reTransfer;
@@ -34,12 +35,26 @@ namespace DREAM {
         std::map<int,double> boundary;
         void AddIons(Orbit&,std::vector<BraamsKarney::Face>&,double);
     public:
-        BKAssembly(EquationSystem*,Settings*);
+        BKSurface(EquationSystem*,Settings*,len_t radius,len_t hotOffset,len_t reOffset);
         void Rebuild(FVM::UnknownQuantityHandler*);
         void Residual(int,double*) const;
         bool MatrixElements(int,len_t,FVM::Matrix*) const;
         double Transfer() const;
         const Vector& PitchTransfer(bool receiver) const {return receiver?reTransfer:hotTransfer;}
+        len_t Nonzeros(int row) const;
+    };
+
+    /** Independent local collision blocks in DREAM's packed radial ordering. */
+    class BKAssembly {
+        std::vector<BKSurface> surfaces;
+        std::vector<double> hotPitch, runawayPitch;
+    public:
+        BKAssembly(EquationSystem*,Settings*);
+        void Rebuild(FVM::UnknownQuantityHandler*);
+        void Residual(int,double*) const;
+        bool MatrixElements(int,len_t,FVM::Matrix*) const;
+        double Transfer(len_t ir=0) const { return surfaces.at(ir).Transfer(); }
+        const std::vector<double>& PitchTransfer(bool receiver) const {return receiver?runawayPitch:hotPitch;}
         len_t Nonzeros(int row) const;
     };
 

@@ -289,13 +289,19 @@ bool SolverNonLinear::KineticResidualConverged() {
         if (eqsys->warmCore && id==unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT))
             eqsys->warmCore->ProjectResidual(f,residual.data(),dt);
         const auto *old=unknowns->GetUnknownDataPrevious(id);
-        real_t scale=0, error=0;
-        for (len_t i=0;i<n;i++) {
-            if (!std::isfinite(residual[i])) throw SolverException("Nonfinite BK kinetic residual.");
-            scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
-            error=std::max(error,std::abs(residual[i])*dt);
+        const auto *grid=unknowns->GetUnknown(id)->GetGrid();
+        len_t offset=0;
+        for (len_t ir=0;ir<grid->GetNr();ir++) {
+            const len_t cells=grid->GetMomentumGrid(ir)->GetNCells();
+            real_t scale=0, error=0;
+            for (len_t i=offset;i<offset+cells;i++) {
+                if (!std::isfinite(residual[i])) throw SolverException("Nonfinite BK kinetic residual.");
+                scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
+                error=std::max(error,std::abs(residual[i])*dt);
+            }
+            if (error>convChecker->GetAbsoluteTolerance(id)+reltol*scale) return false;
+            offset+=cells;
         }
-        if (error>reltol*scale) return false;
     }
     return true;
 }

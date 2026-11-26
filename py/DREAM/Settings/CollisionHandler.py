@@ -5,6 +5,8 @@ import numpy as np
 KINETIC_EE_STOCK = 1
 KINETIC_EE_BK = 2
 KINETIC_EE_BK_LINEARIZED = 3
+# Add resolved hot-hot collisions to the disjoint suprathermal bath model.
+KINETIC_EE_BK_HOT_SELF = 4
 
 # Collisionality settings
 BREMSSTRAHLUNG_MODE_NEGLECT = 1
@@ -120,7 +122,7 @@ class CollisionHandler:
             raise ValueError("Kinetic log and core/cooling parameters must be finite, with a nonnegative log")
         if self.cooling_rate > 0 and self.cooling_duration <= 0:
             raise ValueError("An active cooling pulse requires a positive duration")
-        if self.kinetic_ee not in (KINETIC_EE_STOCK, KINETIC_EE_BK, KINETIC_EE_BK_LINEARIZED):
+        if self.kinetic_ee not in (KINETIC_EE_STOCK, KINETIC_EE_BK, KINETIC_EE_BK_LINEARIZED, KINETIC_EE_BK_HOT_SELF):
             raise ValueError("Unknown kinetic electron collision model")
         if self.p_core < 0 or self.cooling_rate < 0 or self.cooling_duration < 0 or self.cooling_cutoff <= 0:
             raise ValueError("Invalid core boundary or cooling parameters")

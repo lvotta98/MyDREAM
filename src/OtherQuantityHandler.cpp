@@ -347,6 +347,7 @@ void OtherQuantityHandler::DefineQuantities() {
     if (tracked_terms->bkTransfer) {
         DEF_FL_MUL("fluid/bkTransferHotPitch",n2_ht,"BK interface flux integrated over each hot pitch interval [m^-3 s^-1]",
             qd->Store(tracked_terms->bkTransfer->PitchTransfer(false).data()););
+        if (this->runawayGrid)
         DEF_FL_MUL("fluid/bkTransferRunawayPitch",n2_re,"BK interface flux integrated over each runaway pitch interval [m^-3 s^-1]",
             qd->Store(tracked_terms->bkTransfer->PitchTransfer(true).data()););
     }
@@ -358,6 +359,8 @@ void OtherQuantityHandler::DefineQuantities() {
 				v[ir] = 0;
 
 			tracked_terms->n_re_f_hot_flux->AddToVectorElements(v, f_hot);
+            if (tracked_terms->bkTransfer)
+                for (len_t ir=0;ir<fluidGrid->GetNr();ir++) v[ir]-=tracked_terms->bkTransfer->Transfer(ir);
 
 			// Flip sign to get flux from f_hot -> n_re
 			for (len_t ir = 0; ir < this->fluidGrid->GetNr(); ir++)
@@ -371,7 +374,8 @@ void OtherQuantityHandler::DefineQuantities() {
 				v[ir] = 0;
 
 			tracked_terms->f_re_f_hot_flux->AddToVectorElements(v, f_hot);
-            if (tracked_terms->bkTransfer) v[0]-=tracked_terms->bkTransfer->Transfer();
+            if (tracked_terms->bkTransfer)
+                for (len_t ir=0;ir<fluidGrid->GetNr();ir++) v[ir]-=tracked_terms->bkTransfer->Transfer(ir);
 
 			// Flip sign to get flux from f_hot -> f_re
 			for (len_t ir = 0; ir < this->fluidGrid->GetNr(); ir++)

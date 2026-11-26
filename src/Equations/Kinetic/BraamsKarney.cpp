@@ -115,6 +115,10 @@ BraamsKarney::BraamsKarney(Vector momentumFaces, Vector pitchFaces, int harmonic
     for (int l=0;l<modes;l++) for (int j=0;j<nx;j++) for (int k=0;k<modes;k++)
         project[l*nx+j]+=inv[l*modes+k]*basis[k*nx+j]*(xf[j+1]-xf[j]);
 
+    for (int i=0;i<=np;i++) for (int parity=0;parity<2;parity++) {
+        faceStencil.push_back(radialStencil(pf[i],i,parity));
+        if (i<np) centreStencil.push_back(radialStencil(p[i],i,parity));
+    }
     systems.resize(modes);
     const int n=np+1, nq=std::max(32,2*modes+8);
     auto *quadrature=gsl_integration_glfixed_table_alloc(nq);
@@ -124,7 +128,7 @@ BraamsKarney::BraamsKarney(Vector momentumFaces, Vector pitchFaces, int harmonic
             Vector matrix(n*n);
             for (int i=0;i<np;i++) {
                 const double u=p[i], g2=1+u*u;
-                auto st=radialStencil(u,i,l);
+                const auto &st=centreStencil[2*i+l%2];
                 for (int k=0;k<5;k++)
                     matrix[i*n+st.index[k]]+=g2*st.weights[2][k]+(2/u+3*u)*st.weights[1][k];
                 matrix[i*n+i]+=1-s*s-l*(l+1)/(u*u);
@@ -178,13 +182,13 @@ std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *background, dou
     const auto h=SolvePotentials(background);
     std::vector<Face> faces;
     const double rate=3.759274274473965e-19*coulombLog;
-    for (int dir=0;dir<2;dir++) for (int j=dir;j<nx;j++) for (int i=1-dir;i<np;i++) {
+    for (int dir=0;dir<2;dir++) for (int j=dir;j<nx;j++) for (int i=1-dir;i<np+(dir==0 && absorbingOuter);i++) {
         const bool radial=dir==0;
         const double u=radial?pf[i]:p[i], xi=radial?x[j]:xf[j];
         const double g=std::hypot(1.,u), s2=1-xi*xi;
         double friction=0, diagonal=0, mixed=0;
         for (int l=0;l<modes;l++) {
-            auto st=radialStencil(u,i,l);
+            const auto &st=(radial?faceStencil:centreStencil)[2*i+l%2];
             auto angular=legendre(l,xi);
             double U=0,Up=0,Upp=0,V=0,Pi=0,Pip=0;
             for (int k=0;k<5;k++) {
@@ -209,6 +213,15 @@ std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *background, dou
         }
         const int right=j*np+i, left=right-(radial?1:np);
         const double area=radial?u*u*(xf[j+1]-xf[j]):u*u*(pf[i+1]-pf[i]);
+        if (radial && i==np) {
+            // DREAM BC_F_0 places the zero ghost one centre spacing beyond
+            // the last centre. Average the tangential gradient with that ghost.
+            Face edge{left,-1,area*rate,{}};
+            edge.stencil.emplace_back(left,std::max(0.,friction)+diagonal/(p[np-1]-p[np-2]));
+            gradient(edge,x,j,np-1,np,-.5*mixed);
+            faces.push_back(std::move(edge));
+            continue;
+        }
         const double spacing=radial?p[i]-p[i-1]:x[j]-x[j-1];
         const double w=radial?(p[i]-u)/spacing:(x[j]-xi)/spacing;
         Face f{left,right,area*rate,{}};

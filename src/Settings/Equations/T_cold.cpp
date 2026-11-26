@@ -105,7 +105,9 @@ void SimulationGenerator::ConstructEquation_T_cold(
             void Rebuild(real_t,real_t,FVM::UnknownQuantityHandler *u) override {
                 core.Reconstruct(u->GetUnknownData(OptionConstants::UQTY_F_HOT));
             }
-            void SetVectorElements(real_t *v,const real_t*) override { v[0]+=thermal?core.Temperature():core.Energy(); }
+            void SetVectorElements(real_t *v,const real_t*) override {
+                for (len_t ir=0;ir<grid->GetNr();ir++) v[ir]+=thermal?core.Temperature(ir):core.Energy(ir);
+             }
             bool SetJacobianBlock(len_t id,len_t col,FVM::Matrix *m,const real_t*) override {
                 if (id!=col) return false;
                 core.DiagnosticJacobian(m,thermal);
@@ -125,7 +127,8 @@ void SimulationGenerator::ConstructEquation_T_cold(
             eqsys->initializer->AddRule(id,EqsysInitializer::INITRULE_EVAL_FUNCTION,
                 [f,thermal,eqsys](FVM::UnknownQuantityHandler *u,real_t *out) {
                     eqsys->warmCore->Reconstruct(u->GetUnknownData(f));
-                    *out=thermal?eqsys->warmCore->Temperature():eqsys->warmCore->Energy();
+                    for (len_t ir=0;ir<eqsys->GetFluidGrid()->GetNr();ir++)
+                        out[ir]=thermal?eqsys->warmCore->Temperature(ir):eqsys->warmCore->Energy(ir);
                 },f);
         }
         return;

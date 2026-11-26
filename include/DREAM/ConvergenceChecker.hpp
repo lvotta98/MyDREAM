@@ -57,6 +57,7 @@ namespace DREAM {
 		bool IsResidualConverged(const len_t, const real_t, const real_t*, bool);
 
         const real_t *GetErrorNorms() { return this->dx_2norm; }
+        real_t GetAbsoluteTolerance(len_t id) const { return absTols.at(id); }
         const real_t GetErrorScale(const len_t);
 
 		void SaveData(SFile*, const std::string&);

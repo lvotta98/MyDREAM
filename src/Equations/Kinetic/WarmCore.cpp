@@ -6,18 +6,18 @@
 #include <map>
 using namespace DREAM;
 
-WarmCore::WarmCore(FVM::Grid *g,double cut) : escale(cut*cut/(1+std::hypot(1.,cut))),pscale(cut) {
-    auto *m=g->GetMomentumGrid(0);
+WarmCoreSurface::WarmCoreSurface(FVM::Grid *g,double cut,len_t ir,len_t offset) : escale(cut*cut/(1+std::hypot(1.,cut))),pscale(cut) {
+    auto *m=g->GetMomentumGrid(ir);
     int end=0;
     while (end<(int)m->GetNp1() && m->GetP1(end)<cut) end++;
     if (end<2 || end==(int)m->GetNp1() || std::abs(m->GetP1_f(end)-cut)>1e-10*cut)
         throw FVM::FVMException("The warm-core interface must be an interior hot-grid face enclosing at least two momentum cells.");
     for (len_t j=0;j<m->GetNp2();j++) for (int i=0;i<end;i++) {
-        const double vol=g->GetVp(0,i,j)/g->GetVpVol(0)*m->GetDp1(i)*m->GetDp2(j);
-        if (vol==0 || g->IsNegativePitchTrappedIgnorableCell(0,j)) continue;
+        const double vol=g->GetVp(ir,i,j)/g->GetVpVol(ir)*m->GetDp1(i)*m->GetDp2(j);
+        if (vol==0 || g->IsNegativePitchTrappedIgnorableCell(ir,j)) continue;
         const double p=m->GetP1(i);
-        const double pitch=m->GetP2(j)*g->GetBA_xi_f1(0)[j*(m->GetNp1()+1)+i+1];
-        index.push_back(j*m->GetNp1()+i);
+        const double pitch=m->GetP2(j)*g->GetBA_xi_f1(ir)[j*(m->GetNp1()+1)+i+1];
+        index.push_back(offset+j*m->GetNp1()+i);
         volume.push_back(vol);
         moment.push_back({1,p*p/((1+std::hypot(1.,p))*escale),p*pitch/pscale});
     }
@@ -25,7 +25,7 @@ WarmCore::WarmCore(FVM::Grid *g,double cut) : escale(cut*cut/(1+std::hypot(1.,cu
     lift.resize(index.size());
 }
 
-void WarmCore::Reconstruct(const double *f) {
+void WarmCoreSurface::Reconstruct(const double *f) {
     Triple moments{};
     for (size_t i=0;i<index.size();i++) for (int k=0;k<3;k++)
         moments[k]+=volume[i]*f[index[i]]*moment[i][k];
@@ -98,14 +98,14 @@ void WarmCore::Reconstruct(const double *f) {
     }
 }
 
-void WarmCore::Initialize(double *f) {
+void WarmCoreSurface::Initialize(double *f) {
     Reconstruct(f);
     for (size_t i=0;i<index.size();i++) f[index[i]]=model[i];
 }
 
 // Choose three independent rows of L by pivoted orthogonalization. These
 // rows span the three-dimensional image of the moment reconstruction.
-void WarmCore::SelectMomentRows() {
+void WarmCoreSurface::SelectMomentRows() {
     using T = Triple;
     const auto dot=[](const T& a,const T& b) {return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
     const auto cross=[](const T& a,const T& b) -> T {
@@ -134,7 +134,7 @@ void WarmCore::SelectMomentRows() {
         interpolateLift[i][k]=dot(lift[i],dual[k])/determinant;
 }
 
-void WarmCore::ProjectResidual(const double *f,double *r,double dt,bool solveBasis) const {
+void WarmCoreSurface::ProjectResidual(const double *f,double *r,double dt,bool solveBasis) const {
     Triple rate{}, defect{};
     for (int k=0;k<3;k++) defect[k]=(f[index[pivot[k]]]-model[pivot[k]])/dt;
     for (size_t j=0;j<index.size();j++) for (int k=0;k<3;k++)
@@ -153,7 +153,7 @@ void WarmCore::ProjectResidual(const double *f,double *r,double dt,bool solveBas
     }
 }
 
-void WarmCore::ProjectMatrix(FVM::Matrix *matrix,int offset,double dt) const {
+void WarmCoreSurface::ProjectMatrix(FVM::Matrix *matrix,int offset,double dt) const {
     // Left-transform the projected Picard system before factorization.
     // B L = I, B(f-M) = 0. Three rows enforce B R = 0. Subtracting
     // L_i (L_pivot)^-1 times the pivot defects gives a four-entry
