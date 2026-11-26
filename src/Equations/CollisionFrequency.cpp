@@ -43,14 +43,30 @@ CollisionFrequency::~CollisionFrequency(){
  * the input collqty_settings object.
  */
 real_t CollisionFrequency::evaluateAtP(len_t ir, real_t p,collqty_settings *inSettings){ 
+    const bool bare=inSettings->collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_NON_SCREENED;
+    return evaluateComponentsAtP(ir,p,inSettings,GetNTarget(ir,bare),
+        lnLambdaEE->evaluateAtP(ir,p,inSettings),lnLambdaEI->evaluateAtP(ir,p,inSettings));
+}
+
+real_t CollisionFrequency::evaluateIonAndBoundAtP(len_t ir, real_t p, real_t logLambda) {
+    const bool bare=collQtySettings->collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_NON_SCREENED;
+    auto kinetic=*collQtySettings;
+    // Match the pinned grid assembly flag in CollisionQuantity.cpp. Its
+    // Walkowiak setting uses charge-state scattering without the extra
+    // partially screened terms, unlike stock's point-evaluation path.
+    if (kinetic.collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED_WALKOWIAK)
+        kinetic.collfreq_type=OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_COMPLETELY_SCREENED;
+    return evaluateComponentsAtP(ir,p,&kinetic,bare ? ionHandler->GetBoundElectronDensity(ir) : 0,
+        logLambda,logLambda);
+}
+
+real_t CollisionFrequency::evaluateComponentsAtP(len_t ir, real_t p, collqty_settings *inSettings,
+    real_t ntarget, real_t lnLee, real_t lnLei) {
     bool isPartiallyScreened = (inSettings->collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED 
     || inSettings->collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED_WALKOWIAK);
     bool isNonScreened = (inSettings->collfreq_type==OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_NON_SCREENED);
     bool isBrems = (inSettings->bremsstrahlung_mode != OptionConstants::EQTERM_BREMSSTRAHLUNG_MODE_NEGLECT);
-    real_t ntarget = GetNTarget(ir, isNonScreened);
     real_t preFact = evaluatePreFactorAtP(p,inSettings->collfreq_mode); 
-    real_t lnLee = lnLambdaEE->evaluateAtP(ir,p,inSettings);
-    real_t lnLei = lnLambdaEI->evaluateAtP(ir,p,inSettings);
     
     // Add electron contribution to collision frequency
     real_t collFreq = lnLee * evaluateElectronTermAtP(ir,p,inSettings->collfreq_mode) * ntarget;

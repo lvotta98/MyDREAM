@@ -9,6 +9,7 @@
 #include "DREAM/IO.hpp"
 #include "DREAM/OutputGeneratorSFile.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
+#include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/QuitException.hpp"
 
 using namespace DREAM;
@@ -275,6 +276,30 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
     this->timeKeeper->StopTimer(timerTot);
 }
 
+bool SolverNonLinear::KineticResidualConverged() {
+    if (!requireKineticResidual) return true;
+    RebuildTerms(t,dt);
+    for (auto name:{OptionConstants::UQTY_F_HOT,OptionConstants::UQTY_F_RE}) {
+        if (!unknowns->HasUnknown(name)) continue;
+        const auto id=unknowns->GetUnknownID(name);
+        const auto n=unknowns->GetUnknown(id)->NumberOfElements();
+        std::vector<real_t> residual(n,0);
+        unknown_equations->at(id)->SetVectorElements(residual.data(),unknowns);
+        const auto *f=unknowns->GetUnknownData(id);
+        if (eqsys->warmCore && id==unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT))
+            eqsys->warmCore->ProjectResidual(f,residual.data(),dt);
+        const auto *old=unknowns->GetUnknownDataPrevious(id);
+        real_t scale=0, error=0;
+        for (len_t i=0;i<n;i++) {
+            if (!std::isfinite(residual[i])) throw SolverException("Nonfinite BK kinetic residual.");
+            scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
+            error=std::max(error,std::abs(residual[i])*dt);
+        }
+        if (error>reltol*scale) return false;
+    }
+    return true;
+}
+
 void SolverNonLinear::_InternalSolve() {
 	// Take Newton steps
 	len_t iter = 0;
@@ -300,7 +325,7 @@ REDO_ITER:
 			// TODO backtracking...
 			
 			AcceptSolution();
-		} while (!IsConverged(x, dx));
+		} while (!IsConverged(x, dx) || !KineticResidualConverged());
 
 		if (this->checkResidual && !IsResidualConverged()) {
 			DREAM::IO::PrintWarning(

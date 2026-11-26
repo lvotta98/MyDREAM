@@ -14,7 +14,7 @@ class OtherQuantities:
         'fluid',
         'fluid/conductivity',
         'fluid/Eceff',
-        'fluid/GammaAva',
+        'fluid/GammaAva', 'fluid/gammaFhot', 'fluid/bkTransferHotPitch', 'fluid/bkTransferRunawayPitch',
         'fluid/gammaCompton', 'fluid/gammaDreicer', 'fluid/gammaTritium', 'fluid/gammaHottail',
         'fluid/Lambda_hypres',
         'fluid/lnLambdaC', 'fluid/lnLambdaT',

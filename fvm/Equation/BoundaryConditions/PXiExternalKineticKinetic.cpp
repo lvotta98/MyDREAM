@@ -187,7 +187,7 @@ void PXiExternalKineticKinetic::__SetElements(
     std::function<void(const len_t, const len_t, const real_t)> fLow,
     std::function<void(const len_t, const len_t, const real_t)> fUpp,
     const real_t *const* cAp, const real_t *const* cDpp,
-    const real_t *const* /*cDpx*/
+    const real_t *const* cDpx
 ) {
     const len_t nr = this->grid->GetNr();
     len_t loffset = 0, uoffset = 0;
@@ -214,7 +214,7 @@ void PXiExternalKineticKinetic::__SetElements(
 
         const real_t *Ap  = (cAp!=nullptr  ? cAp[ir] : nullptr);
         const real_t *Dpp = (cDpp!=nullptr ? cDpp[ir] : nullptr);
-        //const real_t *Dpx = (cDpx!=nullptr ? cDpx[ir] : nullptr);
+        const real_t *Dpx = (cDpx!=nullptr ? cDpx[ir] : nullptr);
 
         const real_t
             *lVp   = this->lowerGrid->GetVp(ir),
@@ -253,7 +253,7 @@ void PXiExternalKineticKinetic::__SetElements(
                     if(lowerGrid->IsNegativePitchTrappedIgnorableCell(ir,j))
                         continue;
                     fidx = loffset + lidx;
-                    Vd   = lVp_f[lidx_f] / (lVp[lidx] * ldp[lnp-1]);
+                    Vd   = (dxiBar/ldxi[j])*lVp_f[lidx_f] / (lVp[lidx] * ldp[lnp-1]);
                 } else if (this->type == TYPE_UPPER) {
                     len_t J_tmp = J;
                     // if negative pitch trapped runaway, find the
@@ -267,7 +267,7 @@ void PXiExternalKineticKinetic::__SetElements(
                     Vd   = -fac*lVp_f[lidx_f] / (uVp[J_tmp*unp] * udp[0]);
                 } else /*if (this->type == TYPE_DENSITY)*/ {
                     fidx = ir;
-                    Vd   = -lVp_f[lidx_f] * ldxi[j] / VpVol[ir];
+                    Vd   = -lVp_f[lidx_f] * dxiBar / VpVol[ir];
                 }
 
                 // Interpolation coefficients...
@@ -304,10 +304,24 @@ void PXiExternalKineticKinetic::__SetElements(
                     fUpp(fidx, uoffset+uidx_m, -(1-delta1)*Dpp[lidx_f]*Vd/dp);
 
                 //////////////////////
-                // P-XI diffusion (TODO)
-
-                if (this->type == TYPE_LOWER || this->type == TYPE_DENSITY)
-                    break;
+                // Tangential gradient on the same overlap interval. The
+                // pitch stencil differentiates a linear profile exactly on
+                // either mesh and allows one-sided derivatives at both poles.
+                if (Dpx && Dpx[lidx_f]!=0) {
+                    const real_t lowWeight=(up[0]-lmg->GetP1_f(lnp))/dp;
+                    const len_t jm=j>0?j-1:j, jp=std::min(j+1,lnxi-1);
+                    const len_t Jm=J>0?J-1:J, Jp=std::min(J+1,unxi-1);
+                    if (jm!=jp) {
+                        const real_t v=Dpx[lidx_f]*Vd*lowWeight/(lxi[jp]-lxi[jm]);
+                        fLow(fidx,loffset+jm*lnp+lnp-1,v);
+                        fLow(fidx,loffset+jp*lnp+lnp-1,-v);
+                    }
+                    if (Jm!=Jp) {
+                        const real_t v=Dpx[lidx_f]*Vd*(1-lowWeight)/(uxi[Jp]-uxi[Jm]);
+                        fUpp(fidx,uoffset+Jm*unp,v);
+                        fUpp(fidx,uoffset+Jp*unp,-v);
+                    }
+                }
             }
         }
 

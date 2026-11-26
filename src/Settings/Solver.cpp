@@ -169,6 +169,8 @@ SolverNonLinear *SimulationGenerator::ConstructSolver_nonlinear(
     bool savesystem   = s->GetBool(MODULENAME "/debug/savesystem");
 
     auto snl = new SolverNonLinear(u, eqns, eqsys, linsolv, backups, maxiter, reltol, verbose, checkRes, savestats);
+    if (s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_STOCK || s->GetReal("collisions/p_core")>0)
+        snl->RequireKineticResidual();
     snl->SetDebugMode(printdebug, savesolution, savejacobian, saveresidual, savenumjac, timestep, iteration, savesystem, rescaled);
 
     return snl;

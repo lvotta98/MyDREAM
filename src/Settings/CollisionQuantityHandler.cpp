@@ -22,6 +22,18 @@ using namespace std;
 void SimulationGenerator::DefineOptions_CollisionQuantityHandler(
     Settings *s
 ) {
+    s->DefineSetting(MODNAME "/kinetic_ee", "Kinetic free-electron collision operator", (int_t)OptionConstants::KINETIC_EE_STOCK);
+    s->DefineSetting(MODNAME "/kinetic_log", "Prescribed stock kinetic Coulomb logarithm, zero selects stock formula", (real_t)0);
+    s->DefineSetting(MODNAME "/bk_orbits", "Number of poloidal quadrature points for BK", (int_t)16);
+    s->DefineSetting(MODNAME "/bk_reference_n", "BK reference density (m^-3)", (real_t)1e+19);
+    s->DefineSetting(MODNAME "/bk_reference_T", "BK reference temperature (eV)", (real_t)1000.0);
+    s->DefineSetting(MODNAME "/p_core", "Warm-core interface (m_e c), zero disables", (real_t)0.0);
+    s->DefineSetting(MODNAME "/cooling_rate", "Low momentum cooling rate (s^-1)", (real_t)0.0);
+    s->DefineSetting(MODNAME "/cooling_cutoff", "Outer cutoff for cooling drag (m_e c)", (real_t)1.0);
+    s->DefineSetting(MODNAME "/cooling_duration", "End time of cooling pulse (s)", (real_t)0.0);
+    s->DefineSetting(MODNAME "/bk_modes", "Number of Legendre harmonics", (int_t)6);
+    s->DefineSetting(MODNAME "/bk_log", "Prescribed common kinetic Coulomb logarithm", (real_t)15);
+    s->DefineSetting(MODNAME "/bk_ions", "Include ion and bound-electron collision terms", true);
     /*s->DefineSetting(mod + "/" MODNAME "/lnlambda", "Model to use when evaluating Coulomb logarithm", (int_t)OptionConstants::COLLQTY_LNLAMBDA_CONSTANT);
     s->DefineSetting(mod + "/" MODNAME "/collfreq_mode", "Mode in which to evaluate collision frequencies", (int_t)OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL);
     s->DefineSetting(mod + "/" MODNAME "/collfreq_type", "Model to use when evaluating collision frequencies", (int_t)OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_NON_SCREENED);
@@ -50,6 +62,7 @@ CollisionQuantityHandler *SimulationGenerator::ConstructCollisionQuantityHandler
     struct CollisionQuantity::collqty_settings *cq =
         new CollisionQuantity::collqty_settings;
 
+    cq->prescribedLog = s->GetReal(MODNAME "/kinetic_log");
     cq->collfreq_type       = (enum OptionConstants::collqty_collfreq_type)           s->GetInteger(MODNAME "/collfreq_type");
     cq->collfreq_mode       = (enum OptionConstants::collqty_collfreq_mode)           s->GetInteger(MODNAME "/collfreq_mode");
     cq->lnL_type            = (enum OptionConstants::collqty_lnLambda_type)           s->GetInteger(MODNAME "/lnlambda");

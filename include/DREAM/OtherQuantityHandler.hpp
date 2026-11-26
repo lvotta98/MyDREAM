@@ -1,7 +1,7 @@
 #ifndef _OTHER_QUANTITY_HANDLER_HPP
 #define _OTHER_QUANTITY_HANDLER_HPP
 
-namespace DREAM { class OtherQuantityHandler; }
+namespace DREAM { class OtherQuantityHandler; class BKAssembly; }
 
 #include <map>
 #include <vector>
@@ -48,6 +48,7 @@ namespace DREAM {
     class OtherQuantityHandler {
     public:
         struct eqn_terms {
+            BKAssembly *bkTransfer=nullptr;
             // Terms in the heat equation:
             DREAM::RadiatedPowerTerm *T_cold_radiation=nullptr;
 			DREAM::RadiatedPowerTerm *T_cold_binding_energy=nullptr;

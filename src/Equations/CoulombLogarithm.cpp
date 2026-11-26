@@ -117,6 +117,7 @@ real_t CoulombLogarithm::evaluateLnLambdaII(len_t ir){
  * using the provided collqty_settings.
  */
 real_t CoulombLogarithm::evaluateAtP(len_t ir, real_t p,collqty_settings *inSettings){
+    if (inSettings->prescribedLog>0) return inSettings->prescribedLog;
     if(inSettings->lnL_type==OptionConstants::COLLQTY_LNLAMBDA_CONSTANT)
         return  lnLambda_c[ir];
     else if(inSettings->lnL_type==OptionConstants::COLLQTY_LNLAMBDA_THERMAL)
@@ -143,6 +144,7 @@ real_t CoulombLogarithm::evaluateAtP(len_t ir, real_t p,collqty_settings *inSett
  * Coulomb logarithm at radial grid point ir and momentum p.
  */
 real_t CoulombLogarithm::evaluatePartialAtP(len_t ir, real_t p, len_t derivId, len_t n,struct collqty_settings *inSettings){     
+    if (inSettings->prescribedLog>0) return 0;
     if( (derivId != id_ni) && (derivId != id_Tcold) )
         return 0;
     
@@ -189,6 +191,10 @@ real_t CoulombLogarithm::evaluatePartialAtP(len_t ir, real_t p, len_t derivId, l
  * the constant-logarithm approximation (lnL = lnL_c) or the full energy-dependent one.
  */
 void CoulombLogarithm::AssembleQuantity(real_t **&collisionQuantity, len_t nr, len_t np1, len_t np2, FVM::fluxGridType fluxGridType){
+    if (collQtySettings->prescribedLog>0) {
+        for (len_t ir=0;ir<nr;ir++) std::fill_n(collisionQuantity[ir],np1*np2,collQtySettings->prescribedLog);
+        return;
+    }
     const real_t *p;
     if( (collQtySettings->lnL_type==OptionConstants::COLLQTY_LNLAMBDA_CONSTANT)
      || (collQtySettings->lnL_type==OptionConstants::COLLQTY_LNLAMBDA_THERMAL) 

@@ -129,6 +129,7 @@ namespace DREAM {
 
         virtual void AssembleQuantity(real_t **&collisionQuantity, len_t nr, len_t np1, len_t np2, FVM::fluxGridType) override;
 
+        real_t evaluateComponentsAtP(len_t, real_t, collqty_settings*, real_t, real_t, real_t);
         real_t GetNTarget(len_t ir, bool isNonScreened);
 
         const real_t* GetNColdPartialContribution(FVM::fluxGridType) const;
@@ -141,6 +142,7 @@ namespace DREAM {
                 enum OptionConstants::momentumgrid_type mgtype,  struct collqty_settings *cqset);
         virtual ~CollisionFrequency();
 
+        real_t evaluateIonAndBoundAtP(len_t, real_t, real_t);
         void RebuildRadialTerms();
 
         void AddNonlinearContribution();

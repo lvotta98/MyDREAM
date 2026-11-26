@@ -18,6 +18,7 @@ namespace DREAM {
         };
 
         struct collqty_settings {
+            real_t prescribedLog = 0;
             enum OptionConstants::collqty_collfreq_type 
                         collfreq_type   = OptionConstants::COLLQTY_COLLISION_FREQUENCY_TYPE_PARTIALLY_SCREENED;
             enum OptionConstants::collqty_collfreq_mode 

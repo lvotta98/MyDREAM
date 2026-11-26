@@ -7,6 +7,7 @@
 #include <vector>
 #include "DREAM/IO.hpp"
 #include "DREAM/Solver/Solver.hpp"
+#include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/UnknownQuantityEquation.hpp"
 #include "DREAM/EquationSystem.hpp"
 #include "FVM/BlockMatrix.hpp"
@@ -77,7 +78,7 @@ Solver::~Solver() {
  * dt:   Length of time step to take.
  * mat:  Matrix to use for storing the jacobian.
  */
-void Solver::BuildJacobian(const real_t, const real_t, FVM::BlockMatrix *jac) {
+void Solver::BuildJacobian(const real_t, const real_t dt, FVM::BlockMatrix *jac) {
     // Reset jacobian matrix
     jac->Zero();
 
@@ -135,6 +136,10 @@ void Solver::BuildJacobian(const real_t, const real_t, FVM::BlockMatrix *jac) {
         }
     }
     jac->Assemble();
+    if (eqsys->warmCore && dt>0) {
+        const auto id=unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT);
+        eqsys->warmCore->ProjectMatrix(jac,jac->GetOffsetById(id),dt);
+    }
 }
 
 /**
@@ -185,7 +190,7 @@ void Solver::BuildMatrix(const real_t, const real_t, FVM::BlockMatrix *mat, real
  * vec: Vector to store evaluated equations in.
  * jac: Associated jacobian matrix.
  */
-void Solver::BuildVector(const real_t, const real_t, real_t *vec, FVM::BlockMatrix *jac) {
+void Solver::BuildVector(const real_t, const real_t dt, real_t *vec, FVM::BlockMatrix *jac) {
     // Reset function vector
     for (len_t i = 0; i < matrix_size; i++)
         vec[i] = 0;
@@ -194,6 +199,11 @@ void Solver::BuildVector(const real_t, const real_t, real_t *vec, FVM::BlockMatr
         len_t uqn_id = nontrivial_unknowns[i];
         len_t vecoffset = jac->GetOffset(i);
         unknown_equations->at(uqn_id)->SetVectorElements(vec+vecoffset, unknowns);
+        if (eqsys->warmCore && dt>0 && uqn_id==unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT)) {
+            const auto *f=unknowns->GetUnknownData(uqn_id);
+            eqsys->warmCore->Reconstruct(f);
+            eqsys->warmCore->ProjectResidual(f,vec+vecoffset,dt);
+        }
     }
 }
 

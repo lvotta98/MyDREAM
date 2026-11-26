@@ -1,0 +1,62 @@
+#ifndef DREAM_BRAAMSKARNEYTERM_HPP
+#define DREAM_BRAAMSKARNEYTERM_HPP
+#include "DREAM/Equations/CollisionQuantityHandler.hpp"
+#include "DREAM/Equations/Kinetic/BraamsKarney.hpp"
+#include "FVM/Equation/EquationTerm.hpp"
+#include <map>
+#include <memory>
+
+namespace DREAM {
+    class EquationSystem;
+    class Settings;
+    class BKAssembly {
+        using Vector=BraamsKarney::Vector;
+        struct Sample {
+            int cell, neighbour;
+            double fraction;
+        };
+        struct Orbit {
+            BraamsKarney kernel;
+            double weight;
+            std::vector<Sample> samples;
+            Vector reference;
+            std::vector<BraamsKarney::Face> referenceFlux;
+        };
+        FVM::Grid *hot, *runaway;
+        CollisionQuantityHandler *ions;
+        len_t hotId, reId;
+        int split;
+        double logLambda;
+        Vector volume, values, fieldResidual, hotTransfer, reTransfer;
+        double fieldTransfer=0;
+        std::vector<Orbit> orbits;
+        std::vector<std::map<int,double>> rows;
+        std::map<int,double> boundary;
+        void AddIons(Orbit&,std::vector<BraamsKarney::Face>&,double);
+    public:
+        BKAssembly(EquationSystem*,Settings*);
+        void Rebuild(FVM::UnknownQuantityHandler*);
+        void Residual(int,double*) const;
+        bool MatrixElements(int,len_t,FVM::Matrix*) const;
+        double Transfer() const;
+        const Vector& PitchTransfer(bool receiver) const {return receiver?reTransfer:hotTransfer;}
+        len_t Nonzeros(int row) const;
+    };
+
+    class BraamsKarneyTerm : public FVM::EquationTerm {
+        std::shared_ptr<BKAssembly> assembly;
+        int row; // 0 hot, 1 runaway, 2 fluid transfer counter
+    public:
+        BraamsKarneyTerm(FVM::Grid *g,std::shared_ptr<BKAssembly> a,int row)
+            : EquationTerm(g),assembly(std::move(a)),row(row) { SetName("BraamsKarneyTerm"); }
+        void Rebuild(real_t,real_t,FVM::UnknownQuantityHandler *u) override {
+            if (row==0) assembly->Rebuild(u);
+        }
+        len_t GetNumberOfNonZerosPerRow() const override { return assembly->Nonzeros(row); }
+        bool SetJacobianBlock(len_t,len_t col,FVM::Matrix *m,const real_t*) override {
+            return assembly->MatrixElements(row,col,m);
+        }
+        void SetVectorElements(real_t *v,const real_t*) override { assembly->Residual(row,v); }
+    };
+}
+#endif

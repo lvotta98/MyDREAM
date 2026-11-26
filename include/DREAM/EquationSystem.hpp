@@ -32,7 +32,11 @@ namespace DREAM { class EquationSystem; class Simulation; }
 #include "DREAM/NBIHandler.hpp"
 
 
+#include <memory>
+
 namespace DREAM {
+    class BKAssembly;
+    class WarmCore;
     class EquationSystem {
     public:
         typedef void (*timestep_finished_func_t)(Simulation*);
@@ -92,6 +96,8 @@ namespace DREAM {
         std::vector<void*> callbacks_timestepFinished_data;
 
     public:
+        std::shared_ptr<BKAssembly> bkAssembly;
+        std::shared_ptr<WarmCore> warmCore;
         EqsysInitializer *initializer=nullptr;
 
         EquationSystem(FVM::Grid*, FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Grid*, enum OptionConstants::momentumgrid_type, FVM::Grid*, Settings*);

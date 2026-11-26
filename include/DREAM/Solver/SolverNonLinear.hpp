@@ -30,6 +30,8 @@ namespace DREAM {
         FVM::TimeKeeper *timeKeeper;
         len_t timerTot, timerRebuild, timerResidual, timerJacobian, timerInvert;
 
+        bool requireKineticResidual = false;
+        bool KineticResidualConverged();
 		bool checkResidual = true;
 
         // Debug settings
@@ -74,6 +76,7 @@ namespace DREAM {
 		len_t MaxIter() const { return this->maxiter; }
 		real_t RelTol() const { return this->reltol; }
 
+        void RequireKineticResidual() { requireKineticResidual=true; }
 		// Setters
 		void SetIteration(const len_t i) { this->iteration = i; }
 

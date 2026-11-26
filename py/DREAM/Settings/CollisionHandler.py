@@ -1,4 +1,11 @@
 
+from math import isfinite
+import numpy as np
+
+KINETIC_EE_STOCK = 1
+KINETIC_EE_BK = 2
+KINETIC_EE_BK_LINEARIZED = 3
+
 # Collisionality settings
 BREMSSTRAHLUNG_MODE_NEGLECT = 1
 BREMSSTRAHLUNG_MODE_STOPPING_POWER = 2
@@ -36,6 +43,18 @@ class CollisionHandler:
         self.bremsstrahlung_mode = bremsstrahlung_mode
         self.collfreq_mode = collfreq_mode
         self.collfreq_type = collfreq_type
+        self.kinetic_ee = KINETIC_EE_STOCK
+        self.kinetic_log = 0.
+        self.bk_orbits = 16
+        self.bk_modes = 6
+        self.bk_reference_n = 1e+19
+        self.bk_reference_T = 1000.0
+        self.p_core = 0.0
+        self.cooling_rate = 0.0
+        self.cooling_cutoff = 1.0
+        self.cooling_duration = 0.0
+        self.bk_log = 15.0
+        self.bk_ions = True
         self.lnlambda = lnlambda
         self.pstar_mode = pstar_mode
         self.screened_diffusion = screened_diffusion
@@ -45,6 +64,12 @@ class CollisionHandler:
         """
         Load settings from dictionary.
         """
+        for key in ('kinetic_log', 'bk_reference_n', 'bk_reference_T', 'p_core', 'cooling_rate', 'cooling_cutoff', 'cooling_duration'):
+            if key in data:
+                setattr(self, key, float(np.asarray(data[key]).item()))
+        for key, cast in (('kinetic_ee', int), ('bk_modes', int), ('bk_orbits', int), ('bk_log', float), ('bk_ions', bool)):
+            if key in data:
+                setattr(self, key, cast(np.asarray(data[key]).item()))
         if 'bremsstrahlung_mode' in data:
             self.bremsstrahlung_mode = data['bremsstrahlung_mode']
         if 'collfreq_mode' in data:
@@ -67,6 +92,18 @@ class CollisionHandler:
             self.verifySettings()
 
         return {
+            'kinetic_ee': self.kinetic_ee,
+            'kinetic_log': self.kinetic_log,
+            'bk_orbits': self.bk_orbits,
+            'bk_modes': self.bk_modes,
+            'bk_reference_n': self.bk_reference_n,
+            'bk_reference_T': self.bk_reference_T,
+            'p_core': self.p_core,
+            'cooling_rate': self.cooling_rate,
+            'cooling_cutoff': self.cooling_cutoff,
+            'cooling_duration': self.cooling_duration,
+            'bk_log': self.bk_log,
+            'bk_ions': self.bk_ions,
             'bremsstrahlung_mode': self.bremsstrahlung_mode,
             'collfreq_mode': self.collfreq_mode,
             'collfreq_type': self.collfreq_type,
@@ -77,8 +114,24 @@ class CollisionHandler:
 
     
     def verifySettings(self):
-        """
-        TODO
-        """
-        pass
+        """Validate the kinetic collision, core reconstruction and pulse settings."""
+        values = (self.kinetic_log, self.p_core, self.cooling_rate, self.cooling_cutoff, self.cooling_duration)
+        if not all(isfinite(v) for v in values) or self.kinetic_log < 0:
+            raise ValueError("Kinetic log and core/cooling parameters must be finite, with a nonnegative log")
+        if self.cooling_rate > 0 and self.cooling_duration <= 0:
+            raise ValueError("An active cooling pulse requires a positive duration")
+        if self.kinetic_ee not in (KINETIC_EE_STOCK, KINETIC_EE_BK, KINETIC_EE_BK_LINEARIZED):
+            raise ValueError("Unknown kinetic electron collision model")
+        if self.p_core < 0 or self.cooling_rate < 0 or self.cooling_duration < 0 or self.cooling_cutoff <= 0:
+            raise ValueError("Invalid core boundary or cooling parameters")
+        if self.kinetic_ee == KINETIC_EE_BK_LINEARIZED and not all(
+                isfinite(v) and v > 0 for v in (self.bk_reference_n, self.bk_reference_T)):
+            raise ValueError("The BK reference density and temperature must be positive")
+        if self.kinetic_ee != KINETIC_EE_STOCK:
+            if int(self.bk_orbits) != self.bk_orbits or self.bk_orbits < 1:
+                raise ValueError("bk_orbits must be a positive integer")
+            if int(self.bk_modes) != self.bk_modes or self.bk_modes < 1:
+                raise ValueError("bk_modes must be a positive integer")
+            if not isfinite(self.bk_log) or self.bk_log <= 0:
+                raise ValueError("bk_log must be finite and positive")
 

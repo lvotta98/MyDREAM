@@ -4,6 +4,7 @@
  */
 
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
 #include "DREAM/Equations/Fluid/DensityFromBoundaryFluxPXI.hpp"
 #include "DREAM/Equations/Fluid/AvalancheGrowthTerm.hpp"
 #include "DREAM/Equations/Fluid/DensityFromDistributionFunction.hpp"
@@ -127,6 +128,10 @@ void SimulationGenerator::ConstructEquation_n_re(
 				Op, id_f_hot, id_f_re, FVM::BC::PXiExternalKineticKinetic::TYPE_DENSITY
 			);
 
+            if (eqsys->bkAssembly) {
+                Op_nRE_fHot->AddTerm(new BraamsKarneyTerm(fluidGrid,eqsys->bkAssembly,2));
+                oqty_terms->bkTransfer=eqsys->bkAssembly.get();
+            }
             oqty_terms->f_re_f_hot_flux = xkinkin;
 
 			Op_nRE_fHot->AddBoundaryCondition(xkinkin);

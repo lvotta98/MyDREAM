@@ -6,6 +6,7 @@
 #include <string>
 #include <softlib/Timer.h>
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/IO.hpp"
 #include "DREAM/QuitException.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
@@ -151,6 +152,19 @@ void EquationSystem::ProcessSystem(const real_t t0) {
             this->ionHandler, this->initializerFileIgnore
         );
 	
+    // Project after loading a restart, before dependent fluid quantities are
+    // initialized. A same-grid warm restart lies on this manifold already.
+    if (warmCore) {
+        auto id=GetUnknownID(OptionConstants::UQTY_F_HOT);
+        const auto *initial=unknowns.GetUnknownInitialData(id);
+        std::vector<double> f(initial,initial+hottailGrid->GetNCells());
+        warmCore->Initialize(f.data());
+        SetInitialValue(id,f.data(),t0);
+        double temperature=warmCore->Temperature(), energy=warmCore->Energy();
+        SetInitialValue(OptionConstants::UQTY_T_COLD,&temperature,t0);
+        SetInitialValue(OptionConstants::UQTY_W_COLD,&energy,t0);
+    }
+
 	// Set external iterator
 	this->extiter = new ExternalIterator(
 		&this->unknowns, &this->unknown_equations

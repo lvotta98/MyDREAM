@@ -176,6 +176,17 @@ void SimulationGenerator::ConstructEquations(
         pThreshold = (real_t)s->GetReal("eqsys/f_hot/pThreshold");
         pMode = (FVM::MomentQuantity::pThresholdMode)s->GetInteger("eqsys/f_hot/pThresholdMode");
     }
+    if (s->GetReal("collisions/p_core")>0) {
+        if (!hottailGrid || hottailGrid->GetNr()!=1 || eqsys->GetHotTailGridType()!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+            s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR ||
+            s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL)
+            throw SettingsException("The three-moment core requires a resolved FULL p,xi grid and nonlinear solver.");
+        pThreshold=s->GetReal("collisions/p_core");
+        pMode=FVM::MomentQuantity::P_THRESHOLD_MODE_MIN_MC;
+        s->SetSetting("eqsys/f_hot/pThreshold",pThreshold);
+        s->SetSetting("eqsys/f_hot/pThresholdMode",(int_t)pMode);
+        s->SetSetting("eqsys/j_ohm/correctedConductivity",(int_t)OptionConstants::CORRECTED_CONDUCTIVITY_DISABLED);
+    }
     PostProcessor *postProcessor = new PostProcessor(fluidGrid, unknowns, pThreshold, pMode);
     eqsys->SetPostProcessor(postProcessor);
 

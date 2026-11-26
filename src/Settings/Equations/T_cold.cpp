@@ -4,6 +4,7 @@
 
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/NIST.hpp"
+#include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/Settings/Settings.hpp"
 #include "DREAM/Settings/SimulationGenerator.hpp"
@@ -94,6 +95,41 @@ void SimulationGenerator::ConstructEquation_T_cold(
 ) {
     enum OptionConstants::uqty_T_cold_eqn type = (enum OptionConstants::uqty_T_cold_eqn)s->GetInteger(MODULENAME "/type");
 
+    if (eqsys->warmCore) {
+        class CoreMoment : public FVM::EquationTerm {
+            WarmCore &core;
+            bool thermal;
+        public:
+            CoreMoment(FVM::Grid *g,WarmCore &c,bool t):EquationTerm(g),core(c),thermal(t) {}
+            len_t GetNumberOfNonZerosPerRow() const override { return core.CellCount(); }
+            void Rebuild(real_t,real_t,FVM::UnknownQuantityHandler *u) override {
+                core.Reconstruct(u->GetUnknownData(OptionConstants::UQTY_F_HOT));
+            }
+            void SetVectorElements(real_t *v,const real_t*) override { v[0]+=thermal?core.Temperature():core.Energy(); }
+            bool SetJacobianBlock(len_t id,len_t col,FVM::Matrix *m,const real_t*) override {
+                if (id!=col) return false;
+                core.DiagnosticJacobian(m,thermal);
+                return true;
+            }
+        };
+        const auto f=eqsys->GetUnknownID(OptionConstants::UQTY_F_HOT);
+        for (auto name:{OptionConstants::UQTY_T_COLD,OptionConstants::UQTY_W_COLD}) {
+            const auto id=eqsys->GetUnknownID(name);
+            auto *g=eqsys->GetFluidGrid();
+            auto *diagonal=new FVM::Operator(g), *moment=new FVM::Operator(g);
+            diagonal->AddTerm(new FVM::IdentityTerm(g,-1.));
+            bool thermal=id==eqsys->GetUnknownID(OptionConstants::UQTY_T_COLD);
+            moment->AddTerm(new CoreMoment(g,*eqsys->warmCore,thermal));
+            eqsys->SetOperator(id,id,diagonal,"Truncated maximum-entropy core");
+            eqsys->SetOperator(id,f,moment);
+            eqsys->initializer->AddRule(id,EqsysInitializer::INITRULE_EVAL_FUNCTION,
+                [f,thermal,eqsys](FVM::UnknownQuantityHandler *u,real_t *out) {
+                    eqsys->warmCore->Reconstruct(u->GetUnknownData(f));
+                    *out=thermal?eqsys->warmCore->Temperature():eqsys->warmCore->Energy();
+                },f);
+        }
+        return;
+    }
     switch (type) {
         case OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED:
             ConstructEquation_T_cold_prescribed(eqsys, s);
