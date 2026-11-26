@@ -243,6 +243,9 @@ BKAssembly::BKAssembly(EquationSystem *eq,Settings *s) {
     len_t hOffset=0,rOffset=0;
     surfaces.reserve(hot->GetNr());
     for (len_t ir=0;ir<hot->GetNr();ir++) {
+        for (auto *grid:{hot,re})
+            if (grid && (grid->GetNp1(ir)<2 || grid->GetNp2(ir)<3))
+                throw SettingsException("BK requires two momentum cells and three pitch cells on each grid at radius %zu.",ir);
         // DREAM's pitch-resolved fluid diagnostics use one multiplicity for all radii.
         if (hot->GetNp2(ir)!=hot->GetNp2(0) || (re && re->GetNp2(ir)!=re->GetNp2(0)))
             throw SettingsException("BK requires the same pitch cell count across radii on each grid.");

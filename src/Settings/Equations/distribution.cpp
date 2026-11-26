@@ -122,7 +122,8 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         throw SettingsException("Unknown kinetic electron collision model.");
     if (bk || hotSelf) {
         if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
-            !eqsys->HasHotTailGrid() || grid->GetNp2(0)<3 || grid->GetNp1(0)<2)
+            !eqsys->HasHotTailGrid() || (eqsys->HasRunawayGrid() &&
+             eqsys->GetRunawayGridType()!=OptionConstants::MOMENTUMGRID_TYPE_PXI))
             throw SettingsException("BK requires a resolved hot p,xi grid at every radius.");
         if (s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR)
             throw SettingsException("BK requires nonlinear iteration.");
@@ -137,8 +138,11 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     if (cooling>0 && grid==eqsys->GetHotTailGrid()) {
         double pc=s->GetReal("collisions/cooling_cutoff"),duration=s->GetReal("collisions/cooling_duration");
         if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || pc<=0 ||
-            pc>grid->GetMomentumGrid(0)->GetP1_f(grid->GetNp1(0)) || duration<=0)
+            duration<=0)
             throw SettingsException("The kinetic cooling pulse requires a positive duration and a cutoff inside the hot p,xi grid.");
+        for (len_t ir=0;ir<grid->GetNr();ir++)
+            if (pc>grid->GetMomentumGrid(ir)->GetP1_f(grid->GetNp1(ir)))
+                throw SettingsException("Cooling cutoff exceeds the hot momentum domain at radius %zu.",ir);
         eqn->AddTerm(new CoreCooling(grid,cooling,pc,duration));
     }
     // Determine whether electric field acceleration should be
