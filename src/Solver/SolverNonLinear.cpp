@@ -299,7 +299,13 @@ bool SolverNonLinear::KineticResidualConverged() {
                 scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
                 error=std::max(error,std::abs(residual[i])*dt);
             }
-            if (error>convChecker->GetAbsoluteTolerance(id)+reltol*scale) return false;
+            const real_t tolerance=convChecker->GetAbsoluteTolerance(id)+reltol*scale;
+            if (error>tolerance) {
+                if (this->GetIteration()+3>=this->MaxIter())
+                    DREAM::IO::PrintInfo("Kinetic residual %s at radial cell %zu: dt |R| = %.6e, tolerance = %.6e",
+                        name.c_str(),ir,error,tolerance);
+                return false;
+            }
             offset+=cells;
         }
     }

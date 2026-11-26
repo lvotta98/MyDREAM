@@ -1,3 +1,4 @@
+#include <vector>
 #ifndef _DREAM_FVM_GRID_HPP
 #define _DREAM_FVM_GRID_HPP
 
@@ -29,9 +30,7 @@ namespace DREAM::FVM {
                 
 
         // bounce averaged pitch delta function for RP avalanche source
-        real_t 
-            **avalancheDeltaHat = nullptr,
-            **avalancheDeltaHatNegativePitch = nullptr;
+        std::vector<std::vector<real_t>> avalancheDeltaHat, avalancheDeltaHatNegativePitch;
         
         // Orbit-averaged metric V'. Size Nr+ x (Np1+ x Np2+).
         real_t
@@ -226,6 +225,7 @@ namespace DREAM::FVM {
         
         const real_t GetAvalancheDeltaHat(const len_t ir, const len_t i, const len_t j, int_t RESign=1)
         {
+            if (avalancheDeltaHat.empty()) CalculateAvalancheDeltaHat();
             len_t pind = GetNp1(ir)*j+i;
             if(RESign>=0)
                 return avalancheDeltaHat[ir][pind]; // placeholder for avalanche calculation

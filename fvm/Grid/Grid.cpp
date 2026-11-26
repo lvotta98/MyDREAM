@@ -59,14 +59,7 @@ Grid::~Grid() {
     DeallocateBAvg();
     DeallocateBounceParameters();
 
-    if(avalancheDeltaHat != nullptr){
-        for(len_t ir=0; ir<nr; ir++){
-            delete [] avalancheDeltaHat[ir];
-            delete [] avalancheDeltaHatNegativePitch[ir];
-        }
-        delete [] avalancheDeltaHat;
-        delete [] avalancheDeltaHatNegativePitch;
-    }
+
 }
 
 /*****************************
@@ -279,7 +272,9 @@ void Grid::RebuildBounceAveragedQuantities(){
     InitializeBAvg(BA_xi_fr,BA_xi_f1,BA_xi_f2,BA_xi2OverB_f1, BA_xi2OverB_f2,BA_B3_f1,BA_B3_f2,
         BA_xi2B2_f1,BA_xi2B2_f2);
 
-    CalculateAvalancheDeltaHat();
+    // Only kinetic RP sources consume these tables. Invalidate on grid change.
+    avalancheDeltaHat.clear();
+    avalancheDeltaHatNegativePitch.clear();
 
 }
 
@@ -377,29 +372,15 @@ void Grid::SetBounceAveragePXi(real_t **&BA_quantity, fluxGridType fluxGridType,
  * See documentation in doc/notes/theory for more details.
  */
 void Grid::CalculateAvalancheDeltaHat(){
-    if(avalancheDeltaHat != nullptr){
-        for(len_t ir=0; ir<GetNr(); ir++){
-            delete [] avalancheDeltaHat[ir];
-            delete [] avalancheDeltaHatNegativePitch[ir];
-        }
-        delete [] avalancheDeltaHat;
-        delete [] avalancheDeltaHatNegativePitch;
-    }
-
-    avalancheDeltaHat = new real_t*[GetNr()];
-    avalancheDeltaHatNegativePitch = new real_t*[GetNr()];
+    std::vector<std::vector<real_t>> positive(GetNr()), negative(GetNr());
 
     for(len_t ir=0; ir<GetNr(); ir++){
         MomentumGrid *mg = momentumGrids[ir];
         real_t VpVol = GetVpVol(ir);
         len_t np1 = GetNp1(ir);
         len_t np2 = GetNp2(ir);
-        avalancheDeltaHat[ir] = new real_t[np1*np2];        
-        avalancheDeltaHatNegativePitch[ir] = new real_t[np1*np2]; 
-        for(len_t i=0; i<np1*np2; i++){
-            avalancheDeltaHat[ir][i] = 0;
-            avalancheDeltaHatNegativePitch[ir][i] = 0;
-        }  
+        positive[ir].resize(np1*np2);
+        negative[ir].resize(np1*np2);
         for(len_t i=0; i<np1; i++)
             for(len_t j=0; j<np2; j++){
                 real_t p = mg->GetP1(i);
@@ -416,11 +397,12 @@ void Grid::CalculateAvalancheDeltaHat(){
                 // normalize contribution with dxi in new cell
                 real_t fac = mg->GetDp2(j)/mg->GetDp2(j_tmp);
                 real_t Vp = this->Vp[ir][j_tmp*np1+i];
-                avalancheDeltaHat[ir][j_tmp*np1+i] += fac*rgrid->GetFluxSurfaceAverager()->EvaluateAvalancheDeltaHat(ir,p,xi_l,xi_u,Vp, VpVol);
-                avalancheDeltaHatNegativePitch[ir][j_tmp*np1+i] += fac*rgrid->GetFluxSurfaceAverager()->EvaluateAvalancheDeltaHat(ir,p,xi_l,xi_u,Vp, VpVol,-1);
+                positive[ir][j_tmp*np1+i] += fac*rgrid->GetFluxSurfaceAverager()->EvaluateAvalancheDeltaHat(ir,p,xi_l,xi_u,Vp, VpVol);
+                negative[ir][j_tmp*np1+i] += fac*rgrid->GetFluxSurfaceAverager()->EvaluateAvalancheDeltaHat(ir,p,xi_l,xi_u,Vp, VpVol,-1);
             }        
     }
-
+    avalancheDeltaHat.swap(positive);
+    avalancheDeltaHatNegativePitch.swap(negative);
 }
 
 /**
