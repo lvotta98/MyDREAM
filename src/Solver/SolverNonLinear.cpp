@@ -303,7 +303,7 @@ bool SolverNonLinear::KineticResidualConverged() {
             if (error>tolerance) {
                 if (this->GetIteration()+3>=this->MaxIter())
                     DREAM::IO::PrintInfo("Kinetic residual %s at radial cell %zu: dt |R| = %.6e, tolerance = %.6e",
-                        name.c_str(),ir,error,tolerance);
+                        name,ir,error,tolerance);
                 return false;
             }
             offset+=cells;

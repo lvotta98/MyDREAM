@@ -1,4 +1,3 @@
-#include <vector>
 #ifndef _DREAM_FVM_GRID_HPP
 #define _DREAM_FVM_GRID_HPP
 
@@ -9,6 +8,7 @@ namespace DREAM::FVM { class Grid; }
 #include "FVM/Grid/RadialGrid.hpp"
 #include "FVM/Grid/BounceAverager.hpp"
 #include <limits>
+#include <vector>
 
 namespace DREAM::FVM {
     class Grid {
