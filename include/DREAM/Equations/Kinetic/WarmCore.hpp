@@ -13,12 +13,15 @@ namespace DREAM {
         std::vector<int> index;
         std::vector<Triple> moment,lift;
         std::vector<double> volume,model,dTemperature,dEnergy;
+        std::array<size_t,3> pivot;
+        std::vector<Triple> interpolateLift;
+        void SelectMomentRows();
         double escale,pscale,temperature,energy;
     public:
         WarmCore(FVM::Grid*,double);
         void Reconstruct(const double*);
         void Initialize(double*);
-        void ProjectResidual(const double*,double*,double) const;
+        void ProjectResidual(const double*,double*,double,bool solveBasis=false) const;
         void ProjectMatrix(FVM::Matrix*,int,double) const;
         void DiagnosticJacobian(FVM::Matrix *m,bool thermal) const {
             const auto &d=thermal?dTemperature:dEnergy;

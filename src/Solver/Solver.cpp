@@ -202,7 +202,7 @@ void Solver::BuildVector(const real_t, const real_t dt, real_t *vec, FVM::BlockM
         if (eqsys->warmCore && dt>0 && uqn_id==unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT)) {
             const auto *f=unknowns->GetUnknownData(uqn_id);
             eqsys->warmCore->Reconstruct(f);
-            eqsys->warmCore->ProjectResidual(f,vec+vecoffset,dt);
+            eqsys->warmCore->ProjectResidual(f,vec+vecoffset,dt,true);
         }
     }
 }

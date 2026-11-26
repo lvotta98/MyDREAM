@@ -83,6 +83,7 @@ void WarmCore::Reconstruct(const double *f) {
         lift[i]={model[i]*(1-a*e-b*p),model[i]*a,model[i]*b};
         model[i]*=density;
     }
+    SelectMomentRows();
     double invTheta=-beta/escale,boost=flow/pscale;
     if (!(invTheta>std::abs(boost))) throw FVM::FVMException("Warm-core maximum entropy fit has no positive rest-frame temperature.");
     const double metric=invTheta*invTheta-boost*boost;
@@ -102,21 +103,64 @@ void WarmCore::Initialize(double *f) {
     for (size_t i=0;i<index.size();i++) f[index[i]]=model[i];
 }
 
-void WarmCore::ProjectResidual(const double *f,double *r,double dt) const {
-    Triple rate{};
+// Choose three independent rows of L by pivoted orthogonalization. These
+// rows span the three-dimensional image of the moment reconstruction.
+void WarmCore::SelectMomentRows() {
+    using T = Triple;
+    const auto dot=[](const T& a,const T& b) {return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];};
+    const auto cross=[](const T& a,const T& b) -> T {
+        return {a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]};
+    };
+    std::array<T,3> orthogonal;
+    for (int k=0;k<3;k++) {
+        double best=0;
+        for (size_t i=0;i<lift.size();i++) {
+            T v=lift[i];
+            for (int j=0;j<k;j++) {
+                double projection=dot(v,orthogonal[j]);
+                for (int m=0;m<3;m++) v[m]-=projection*orthogonal[j][m];
+            }
+            double norm=dot(v,v);
+            if (norm>best) { best=norm; pivot[k]=i; orthogonal[k]=v; }
+        }
+        if (!(best>0)) throw FVM::FVMException("Singular warm-core moment lift.");
+        for (double &entry:orthogonal[k]) entry/=std::sqrt(best);
+    }
+    std::array<T,3> dual;
+    for (int k=0;k<3;k++) dual[k]=cross(lift[pivot[(k+1)%3]],lift[pivot[(k+2)%3]]);
+    double determinant=dot(lift[pivot[0]],dual[0]);
+    interpolateLift.resize(index.size());
+    for (size_t i=0;i<index.size();i++) for (int k=0;k<3;k++)
+        interpolateLift[i][k]=dot(lift[i],dual[k])/determinant;
+}
+
+void WarmCore::ProjectResidual(const double *f,double *r,double dt,bool solveBasis) const {
+    Triple rate{}, defect{};
+    for (int k=0;k<3;k++) defect[k]=(f[index[pivot[k]]]-model[pivot[k]])/dt;
     for (size_t j=0;j<index.size();j++) for (int k=0;k<3;k++)
         rate[k]+=volume[j]*moment[j][k]*r[index[j]];
     for (size_t i=0;i<index.size();i++) {
-        r[index[i]]=(f[index[i]]-model[i])/dt;
-        for (int k=0;k<3;k++) r[index[i]]+=lift[i][k]*rate[k];
+        double value=(f[index[i]]-model[i])/dt;
+        if (!solveBasis) {
+            for (int k=0;k<3;k++) value+=lift[i][k]*rate[k];
+        } else if (std::find(pivot.begin(),pivot.end(),i)!=pivot.end()) {
+            value=0;
+            for (int k=0;k<3;k++) value+=lift[i][k]*rate[k];
+        } else {
+            for (int k=0;k<3;k++) value-=interpolateLift[i][k]*defect[k];
+        }
+        r[index[i]]=value;
     }
 }
 
 void WarmCore::ProjectMatrix(FVM::Matrix *matrix,int offset,double dt) const {
-    // J_approx = L B J + (I-L B)/dt. B consists of the three discrete
-    // moment rows and L=dM/d(Bf); B L=I. Rebuild L at every iterate.
+    // Left-transform the projected Picard system before factorization.
+    // B L = I, B(f-M) = 0. Three rows enforce B R = 0. Subtracting
+    // L_i (L_pivot)^-1 times the pivot defects gives a four-entry
+    // algebraic row at every other core cell. The accepted-state check
+    // evaluates the original physical projected residual.
     Mat mat=matrix->mat();
-    std::map<int,Triple> integrated;
+    std::map<PetscInt,Triple> integrated;
     std::vector<PetscInt> active;
     for (size_t j=0;j<index.size();j++) {
         PetscInt row=offset+index[j],n;
@@ -124,20 +168,26 @@ void WarmCore::ProjectMatrix(FVM::Matrix *matrix,int offset,double dt) const {
         const PetscInt *cols;
         const PetscScalar *v;
         MatGetRow(mat,row,&n,&cols,&v);
-        for (int c=0;c<n;c++) for (int k=0;k<3;k++)
+        for (PetscInt c=0;c<n;c++) for (int k=0;k<3;k++)
             integrated[cols[c]][k]+=volume[j]*moment[j][k]*v[c];
         MatRestoreRow(mat,row,&n,&cols,&v);
-        for (int k=0;k<3;k++) integrated[row][k]-=volume[j]*moment[j][k]/dt;
     }
     MatSetOption(mat,MAT_NEW_NONZERO_ALLOCATION_ERR,PETSC_FALSE);
     MatZeroRows(mat,active.size(),active.data(),0,nullptr,nullptr);
-    for (size_t i=0;i<index.size();i++) for (const auto &[col,a]:integrated) {
-        double value=col==active[i]?1/dt:0;
-        for (int k=0;k<3;k++) value+=lift[i][k]*a[k];
-        MatSetValue(mat,active[i],col,value,INSERT_VALUES);
+    for (size_t i=0;i<index.size();i++) {
+        if (std::find(pivot.begin(),pivot.end(),i)!=pivot.end()) {
+            for (const auto &[col,a]:integrated) {
+                double value=0;
+                for (int k=0;k<3;k++) value+=lift[i][k]*a[k];
+                MatSetValue(mat,active[i],col,value,INSERT_VALUES);
+            }
+        } else {
+            PetscInt cols[4]={active[i],active[pivot[0]],active[pivot[1]],active[pivot[2]]};
+            PetscScalar vals[4]={1/dt,-interpolateLift[i][0]/dt,-interpolateLift[i][1]/dt,-interpolateLift[i][2]/dt};
+            MatSetValues(mat,1,&active[i],4,cols,vals,INSERT_VALUES);
+        }
     }
     MatAssemblyBegin(mat,MAT_FINAL_ASSEMBLY);
     MatAssemblyEnd(mat,MAT_FINAL_ASSEMBLY);
-    // Restore the DREAM matrix allocation check after adding the moment couplings.
     MatSetOption(mat,MAT_NEW_NONZERO_ALLOCATION_ERR,PETSC_TRUE);
 }
