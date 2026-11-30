@@ -278,7 +278,10 @@ void SimulationGenerator::ConstructEquation_Ions(
         throw SettingsException("Invalid ionization mode: cannot use kinetic ionization without a kinetic grid.");
     bool collfreqModeIsFull = (enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode")
         == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL;
-    bool addFluidIonization = true; // previously: = !(includeKineticIonization && eqsys->HasHotTailGrid() && collfreqModeIsFull);
+    bool kineticBulk = s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC;
+    bool addFluidIonization = !(kineticBulk && includeKineticIonization);
+    if (kineticBulk && ionization_mode==OptionConstants::EQTERM_IONIZATION_MODE_KINETIC_APPROX_JAC)
+        throw SettingsException("Kinetic bulk ionization requires the full kinetic rate Jacobian.");
     bool addFluidJacobian = (includeKineticIonization && eqsys->HasHotTailGrid() && (ionization_mode==OptionConstants::EQTERM_IONIZATION_MODE_KINETIC_APPROX_JAC));
     IonPrescribedParameter *ipp = nullptr;
     if (nZ0_prescribed > 0)
@@ -324,7 +327,7 @@ void SimulationGenerator::ConstructEquation_Ions(
                         FVM::MomentQuantity::pThresholdMode pMode =
                             (FVM::MomentQuantity::pThresholdMode)s->GetInteger("eqsys/f_hot/pThresholdMode");
                         real_t pThreshold = 0.0;
-                        if(collfreqModeIsFull)
+                        if(collfreqModeIsFull && !kineticBulk)
                             pThreshold = (real_t)s->GetReal("eqsys/f_hot/pThreshold");
 						IonKineticIonizationTerm *ikit =
 							new IonKineticIonizationTerm(

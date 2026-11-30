@@ -7,9 +7,12 @@
 #include <string>
 #include <vector>
 #include "DREAM/IO.hpp"
+#include "DREAM/Solver/AndersonAcceleration.hpp"
+#include "DREAM/Settings/Settings.hpp"
 #include "DREAM/OutputGeneratorSFile.hpp"
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/Equations/Kinetic/WarmCore.hpp"
+#include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
 #include "DREAM/QuitException.hpp"
 
 using namespace DREAM;
@@ -189,6 +192,15 @@ bool SolverNonLinear::IsConverged(const real_t *x, const real_t *dx) {
  * Check if the residual is converged.
  */
 bool SolverNonLinear::IsResidualConverged() {
+    // The linear solve consumed the residual at the previous iterate. Evaluate
+    // the equations at the accepted state before recording their residuals.
+    // The BK acceptance check has already rebuilt the terms at this state.
+    if (!requireKineticResidual) RebuildTerms(t,dt);
+    real_t *accepted;
+    VecGetArray(petsc_F,&accepted);
+    BuildVector(t,dt,accepted,jacobian);
+    VecRestoreArray(petsc_F,&accepted);
+    if (diag_prec) diag_prec->RescaleRHSVector(petsc_F);
 	real_t *F;
 	VecGetArray(this->petsc_F, &F);
 
@@ -294,16 +306,22 @@ bool SolverNonLinear::KineticResidualConverged() {
         for (len_t ir=0;ir<grid->GetNr();ir++) {
             const len_t cells=grid->GetMomentumGrid(ir)->GetNCells();
             real_t scale=0, error=0;
+            len_t worst=offset;
             for (len_t i=offset;i<offset+cells;i++) {
                 if (!std::isfinite(residual[i])) throw SolverException("Nonfinite BK kinetic residual.");
                 scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
-                error=std::max(error,std::abs(residual[i])*dt);
+                if (std::abs(residual[i])*dt>error) {error=std::abs(residual[i])*dt;worst=i;}
             }
             const real_t tolerance=convChecker->GetAbsoluteTolerance(id)+reltol*scale;
             if (error>tolerance) {
-                if (this->GetIteration()+3>=this->MaxIter())
-                    DREAM::IO::PrintInfo("Kinetic residual %s at radial cell %zu: dt |R| = %.6e, tolerance = %.6e",
-                        name,ir,error,tolerance);
+                if (this->GetIteration()+3>=this->MaxIter()) {
+                    auto *m=grid->GetMomentumGrid(ir);
+                    const len_t k=worst-offset;
+                    double floor=eqsys->bkAssembly ? dt*eqsys->bkAssembly->RoundingScale(
+                        (unknowns->HasUnknown(OptionConstants::UQTY_F_RE) && id==unknowns->GetUnknownID(OptionConstants::UQTY_F_RE)),ir,k) : 0.;
+                    DREAM::IO::PrintInfo("Kinetic residual %s at r=%zu, p=%.5g, xi=%.5g: dt |R|=%.6e, tolerance=%.6e, half-ulp collision bound=%.6e",
+                        name,ir,m->GetP1(k%m->GetNp1()),m->GetP2(k/m->GetNp1()),error,tolerance,floor);
+                }
                 return false;
             }
             offset+=cells;
@@ -313,7 +331,14 @@ bool SolverNonLinear::KineticResidualConverged() {
 }
 
 void SolverNonLinear::_InternalSolve() {
-	// Take Newton steps
+    const int_t depth=eqsys->GetSettings()->GetInteger("solver/anderson_depth");
+    if (depth<0 || depth>12) throw SolverException("Anderson history must be between 0 and 12.");
+    std::vector<size_t> ends;
+    for (auto id:nontrivial_unknowns)
+        ends.push_back((ends.empty()?0:ends.back())+unknowns->GetUnknown(id)->NumberOfElements());
+    AndersonAcceleration mixing(depth,ends);
+    std::vector<double> direction;
+    // Take Newton steps
 	len_t iter = 0;
 	const real_t *x, *dx;
 	bool extiter_conv = (this->extiter == nullptr);
@@ -332,7 +357,8 @@ REDO_ITER:
 					throw SolverException("Maximum number of iterations reached while dx=nullptr.");
 			}
 
-			x  = UpdateSolution(dx);
+			if (depth) direction=mixing.Direction(x0,dx);
+            x = UpdateSolution(depth?direction.data():dx);
 
 			// TODO backtracking...
 			
@@ -451,7 +477,9 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
 		this->dx[i] = fvec[i];
 	VecRestoreArray(this->petsc_dx, &fvec);
 	
-	return this->dx;
+	const int depth=eqsys->GetSettings()->GetInteger("solver/kinetic_krylov");
+    if (depth>0 && dt>0 && requireKineticResidual) RefineKineticStep(depth);
+    return this->dx;
 }
 
 

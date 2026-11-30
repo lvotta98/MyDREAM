@@ -15,14 +15,14 @@ namespace DREAM {
         const PetscScalar scaleFactor;
 
         // Quantities for temporary storage of values used in the integrals:
-        FVM::Matrix *kineticMatrix;      // matrix with size equal to the (id_f,id_f) block matrix
-        FVM::Matrix *integrationMatrix;  // matrix with size equal to the (id_x,id_f) block matrix that contains integration weights
-        PetscScalar *kineticVector;      // vector of size id_f
-        PetscScalar *fluidVector;        // vector of size nr 
+        FVM::Matrix *kineticMatrix=nullptr;      // matrix with size equal to the (id_f,id_f) block matrix
+        FVM::Matrix *integrationMatrix=nullptr;  // matrix with size equal to the (id_x,id_f) block matrix that contains integration weights
+        PetscScalar *kineticVector=nullptr;      // vector of size id_f
+        PetscScalar *fluidVector=nullptr;        // vector of size nr
         
         Mat CsetElements=nullptr, *CsetJacobian=nullptr;
 
-        PetscInt *idxFluid;
+        PetscInt *idxFluid=nullptr;
         len_t NCells;
 
         void zeroVecs();

@@ -19,6 +19,7 @@ namespace DREAM::FVM {
         virtual int_t GetReturnCode() { return this->errorcode; }
 		virtual void Invert(Matrix*, Vec*, Vec*) = 0;
 
+        PetscErrorCode SolveFactored(Vec rhs,Vec solution) { return KSPSolve(ksp,rhs,solution); }
         virtual void PrintInfo();
 	};
 }

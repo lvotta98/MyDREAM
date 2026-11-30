@@ -102,6 +102,7 @@ void SimulationGenerator::ConstructEquation_j_ohm(
                     // Dependencies
                     id_E_field,
                     id_f_hot,
+                    id_j_hot,
                     EqsysInitializer::RUNAWAY_FLUID
             );
 
@@ -112,7 +113,8 @@ void SimulationGenerator::ConstructEquation_j_ohm(
                     EqsysInitializer::INITRULE_EVAL_EQUATION,
                     nullptr,
                     // Dependencies
-                    id_f_hot
+                    id_f_hot,
+                    id_j_hot
             );
 
         }

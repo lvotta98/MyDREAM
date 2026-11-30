@@ -4,6 +4,8 @@
 
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/NIST.hpp"
+#include "DREAM/Equations/Fluid/KineticBulkTemperature.hpp"
+#include "DREAM/Equations/Kinetic/AtomicEnergyLoss.hpp"
 #include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/Settings/Settings.hpp"
@@ -42,6 +44,7 @@ void SimulationGenerator::DefineOptions_T_cold(Settings *s){
     s->DefineSetting(MODULENAME "/type", "Type of equation to use for determining the electron temperature evolution", (int_t)OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED);
     s->DefineSetting(MODULENAME "/recombination", "Whether to include recombination radiation (true) or ionization energy loss (false)", (bool)false);
     s->DefineSetting(MODULENAME "/halo_region_losses", "Whether to include losses through the halo region (true) or not (false)", (bool)false);
+    s->DefineSetting(MODULENAME "/kinetic_atomic_power", "Remove optically thin atomic power from the kinetic bulk", false);
     DefineOptions_T_cold_NBI(s);
 
     // Prescribed data (in radius+time)
@@ -95,6 +98,11 @@ void SimulationGenerator::ConstructEquation_T_cold(
 ) {
     enum OptionConstants::uqty_T_cold_eqn type = (enum OptionConstants::uqty_T_cold_eqn)s->GetInteger(MODULENAME "/type");
 
+    const bool atomic=s->GetBool(MODULENAME "/kinetic_atomic_power");
+    if (atomic && (type!=OptionConstants::UQTY_T_COLD_KINETIC || !eqsys->bkAssembly || eqsys->warmCore ||
+        s->GetInteger("eqsys/f_hot/particleSourceShape")!=OptionConstants::EQTERM_PARTICLE_SOURCE_SHAPE_DELTA ||
+        s->GetInteger("eqsys/f_hot/particleSource")==OptionConstants::EQTERM_PARTICLE_SOURCE_ZERO))
+        throw SettingsException("Kinetic atomic power requires a BK bulk with a delta-shaped electron source.");
     if (eqsys->warmCore) {
         class CoreMoment : public FVM::EquationTerm {
             WarmCore &core;
@@ -131,6 +139,42 @@ void SimulationGenerator::ConstructEquation_T_cold(
                         out[ir]=thermal?eqsys->warmCore->Temperature(ir):eqsys->warmCore->Energy(ir);
                 },f);
         }
+        return;
+    }
+    if (type==OptionConstants::UQTY_T_COLD_KINETIC) {
+        auto *hot=eqsys->GetHotTailGrid(), *fluid=eqsys->GetFluidGrid();
+        if (!hot || eqsys->GetHotTailGridType()!=OptionConstants::MOMENTUMGRID_TYPE_PXI ||
+            hot->GetMomentumGrid(0)->GetP1_f(0)!=0 ||
+            s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL)
+            throw SettingsException("Kinetic temperature requires a bulk-resolving p,xi grid.");
+        const auto f=eqsys->GetUnknownID(OptionConstants::UQTY_F_HOT);
+        const auto T=eqsys->GetUnknownID(OptionConstants::UQTY_T_COLD);
+        auto *diagonal=new FVM::Operator(fluid), *moment=new FVM::Operator(fluid);
+        auto *bulk=new KineticBulkTemperature(fluid,hot,f);
+        diagonal->AddTerm(new FVM::IdentityTerm(fluid,-1.));
+        moment->AddTerm(bulk);
+        eqsys->SetOperator(T,T,diagonal,"T = kinetic scalar pressure / density on hot grid");
+        eqsys->SetOperator(T,f,moment);
+        eqsys->initializer->AddRule(T,EqsysInitializer::INITRULE_EVAL_FUNCTION,
+            [bulk,fluid](FVM::UnknownQuantityHandler *u,real_t *out) {
+                bulk->Rebuild(0,0,u);
+                std::fill_n(out,fluid->GetNr(),0.);
+                bulk->SetVectorElements(out,nullptr);
+            },f);
+        if (atomic) {
+            len_t ns;
+            const auto *opacity=s->GetIntegerArray("eqsys/n_i/opacity_modes",1,&ns);
+            for (len_t iz=0;iz<ns;iz++)
+                if (opacity[iz]!=OptionConstants::OPACITY_MODE_TRANSPARENT)
+                    throw SettingsException("Kinetic atomic power uses optically thin ADAS coefficients.");
+            const double pc=s->GetReal("collisions/cooling_cutoff");
+            for (len_t r=0;r<hot->GetNr();r++)
+                if (!(pc>hot->GetMomentumGrid(r)->GetP1_f(1) && pc<=hot->GetMomentumGrid(r)->GetP1_f(hot->GetNp1(r))))
+                    throw SettingsException("Kinetic atomic power requires a resolved cutoff inside f_hot.");
+            eqsys->GetEquation(f)->GetOperatorUnsafe(f)->AddTerm(
+                new AtomicEnergyLoss(hot,eqsys->GetUnknownHandler(),adas,nist,eqsys->GetIonHandler(),pc));
+        }
+        ConstructEquation_W_cold(eqsys,s);
         return;
     }
     switch (type) {

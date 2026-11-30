@@ -16,12 +16,18 @@ namespace DREAM {
             int left, right;
             double area;
             std::vector<std::pair<int,double>> stencil;
+            double drift=0, conductance=0;
         };
         BraamsKarney(Vector momentumFaces, Vector pitchFaces, int modes);
         void SetAbsorbingOuterFace() { absorbingOuter=true; }
         Potentials SolvePotentials(const double *background) const;
         // Stencils give outward physical flux for a test distribution a.
         std::vector<Face> Flux(const double *background, double coulombLog) const;
+        // Closed-grid positive two-point flux. At fixed theta, 'reference'
+        // selects the field-particle derivative acting on that Maxwellian.
+        std::vector<Face> FittedFlux(const double *background, double coulombLog,
+            double theta, const double *reference=nullptr, const std::vector<Face> *test=nullptr) const;
+        void PrepareFittedFlux();
         const Vector& Volumes() const { return volume; }
         const Vector& MomentumFaces() const { return pf; }
         const Vector& PitchFaces() const { return xf; }
@@ -29,13 +35,15 @@ namespace DREAM {
         const Vector& Pitch() const { return x; }
     private:
         bool absorbingOuter=false;
-        Vector pf, xf, p, x, volume, project;
+        Vector pf, xf, p, x, volume, project, pairKernel;
+        std::vector<Face> BuildFlux(const double*, double, double, const double*) const;
         int np, nx, modes;
         struct Mode {
             Potentials boundary;
             std::array<Vector,3> inverse;
         };
         std::vector<Mode> systems;
+        std::array<std::vector<std::array<double,3>>,2> angularBasis;
         struct Stencil {
             std::array<int,5> index;
             std::array<std::array<double,5>,3> weights;

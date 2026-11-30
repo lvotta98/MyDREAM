@@ -255,6 +255,7 @@ bool ConvergenceChecker::IsResidualConverged(
         // Is tolerance checking disabled for this quantity?
         if (epsr == 0 && epsa == 0) {
 			SetResidualConverged(this->nontrivials[i], iTimeStep, true, 0);
+            idx += this->unknowns->GetUnknown(this->nontrivials[i])->NumberOfElements();
             continue;
 		}
 

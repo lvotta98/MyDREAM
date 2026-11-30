@@ -51,6 +51,8 @@ class CollisionHandler:
         self.bk_modes = 6
         self.bk_reference_n = 1e+19
         self.bk_reference_T = 1000.0
+        self.bk_fitted_flux = False
+        self.bk_reference_bulk = False
         self.p_core = 0.0
         self.cooling_rate = 0.0
         self.cooling_cutoff = 1.0
@@ -69,7 +71,7 @@ class CollisionHandler:
         for key in ('kinetic_log', 'bk_reference_n', 'bk_reference_T', 'p_core', 'cooling_rate', 'cooling_cutoff', 'cooling_duration'):
             if key in data:
                 setattr(self, key, float(np.asarray(data[key]).item()))
-        for key, cast in (('kinetic_ee', int), ('bk_modes', int), ('bk_orbits', int), ('bk_log', float), ('bk_ions', bool)):
+        for key, cast in (('kinetic_ee', int), ('bk_modes', int), ('bk_orbits', int), ('bk_log', float), ('bk_ions', bool), ('bk_reference_bulk', bool), ('bk_fitted_flux', bool)):
             if key in data:
                 setattr(self, key, cast(np.asarray(data[key]).item()))
         if 'bremsstrahlung_mode' in data:
@@ -100,6 +102,8 @@ class CollisionHandler:
             'bk_modes': self.bk_modes,
             'bk_reference_n': self.bk_reference_n,
             'bk_reference_T': self.bk_reference_T,
+            'bk_reference_bulk': self.bk_reference_bulk,
+            'bk_fitted_flux': self.bk_fitted_flux,
             'p_core': self.p_core,
             'cooling_rate': self.cooling_rate,
             'cooling_cutoff': self.cooling_cutoff,

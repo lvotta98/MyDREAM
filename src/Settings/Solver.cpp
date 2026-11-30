@@ -29,6 +29,8 @@ void SimulationGenerator::DefineOptions_Solver(Settings *s) {
 
     s->DefineSetting(MODULENAME "/backupsolver", "Type of backup linear solver to use if the main linear solver fails", (int_t)OptionConstants::LINEAR_SOLVER_NONE);
     s->DefineSetting(MODULENAME "/linsolv", "Type of linear solver to use", (int_t)OptionConstants::LINEAR_SOLVER_LU);
+    s->DefineSetting(MODULENAME "/kinetic_krylov", "Krylov dimension for implicit kinetic derivatives with the MKL factorization", (int_t)0);
+    s->DefineSetting(MODULENAME "/anderson_depth", "Correction history for Anderson-accelerated nonlinear solves (zero disables)", (int_t)0);
     s->DefineSetting(MODULENAME "/maxiter", "Maximum number of nonlinear iterations allowed", (int_t)100);
     s->DefineSetting(MODULENAME "/reltol", "Relative tolerance for nonlinear solver", (real_t)1e-6);
     s->DefineSetting(MODULENAME "/verbose", "If true, generates extra output during nonlinear solve", (bool)false);

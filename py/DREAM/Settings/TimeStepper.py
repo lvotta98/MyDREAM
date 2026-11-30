@@ -42,8 +42,9 @@ class TimeStepper:
         self.terminatefunc = terminatefunc
 
         self.dtmax = None
-        self.automaticstep = None
-        self.safetyfactor = None
+        self.automaticstep = 1e-12
+        self.safetyfactor = 50
+        self.max_retries = 0
         self.alpha = 0
 
 
@@ -156,7 +157,7 @@ class TimeStepper:
             self.setIonization(*args, **kwargs)
 
 
-    def setIonization(self, dt0=0, dtmax=0, tmax=None, automaticstep=1e-12, safetyfactor=50, alpha=0):
+    def setIonization(self, dt0=0, dtmax=0, tmax=None, automaticstep=1e-12, safetyfactor=50, alpha=0, max_retries=0):
         """
         Select and set parameters for the ionization time stepper.
         """
@@ -166,6 +167,7 @@ class TimeStepper:
         self.automaticstep = automaticstep
         self.safetyfactor = safetyfactor
         self.alpha = alpha
+        self.max_retries = int(max_retries)
 
         if tmax is not None:
             self.tmax = tmax
@@ -198,6 +200,7 @@ class TimeStepper:
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
         if 'terminatefunc' in data: self.terminatefunc = data['terminatefunc']
+        if 'max_retries' in data: self.max_retries = int(scal(data['max_retries']))
         if 'alpha' in data: self.alpha = float(scal(data['alpha']))
 
         self.verifySettings()
@@ -235,6 +238,7 @@ class TimeStepper:
             data['safetyfactor'] = self.safetyfactor
             data['minsavedt'] = self.minsavedt
             data['alpha'] = self.alpha
+            data['max_retries'] = self.max_retries
 
             if self.terminatefunc is not None:
                 data['terminatefunc'] = self.terminatefunc

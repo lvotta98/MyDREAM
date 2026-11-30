@@ -211,6 +211,7 @@ enum uqty_n_cold_eqn {
 
 enum uqty_T_cold_eqn {
     UQTY_T_COLD_EQN_PRESCRIBED=1,   // T_cold prescribed by the user
+    UQTY_T_COLD_KINETIC=3,          // pressure divided by density on the resolved bulk grid
     UQTY_T_COLD_SELF_CONSISTENT=2   // T_cold calculated self-consistently
 };
 

@@ -27,7 +27,10 @@ namespace DREAM {
         len_t hotId, reId;
         len_t ir, hotOffset, reOffset;
         int split;
-        double logLambda;
+        double logLambda, referenceTemperature;
+        bool fittedFlux, followBulk, atomicPower, kineticTemperature;
+        Vector thermalWeight, particleEnergy, particlePressure;
+        double MatchBulkTemperature(double pressure,Vector &shape) const;
         Vector volume, values, fieldResidual, hotTransfer, reTransfer;
         double fieldTransfer=0;
         std::vector<Orbit> orbits;
@@ -40,6 +43,7 @@ namespace DREAM {
         void Residual(int,double*) const;
         bool MatrixElements(int,len_t,FVM::Matrix*) const;
         double Transfer() const;
+        double RoundingScale(int row,len_t cell) const;
         const Vector& PitchTransfer(bool receiver) const {return receiver?reTransfer:hotTransfer;}
         len_t Nonzeros(int row) const;
     };
@@ -53,6 +57,7 @@ namespace DREAM {
         void Rebuild(FVM::UnknownQuantityHandler*);
         void Residual(int,double*) const;
         bool MatrixElements(int,len_t,FVM::Matrix*) const;
+        double RoundingScale(int row,len_t ir,len_t cell) const {return surfaces.at(ir).RoundingScale(row,cell);}
         double Transfer(len_t ir=0) const { return surfaces.at(ir).Transfer(); }
         const std::vector<double>& PitchTransfer(bool receiver) const {return receiver?runawayPitch:hotPitch;}
         len_t Nonzeros(int row) const;

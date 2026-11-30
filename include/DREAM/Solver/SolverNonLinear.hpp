@@ -32,6 +32,7 @@ namespace DREAM {
 
         bool requireKineticResidual = false;
         bool KineticResidualConverged();
+        void RefineKineticStep(int);
 		bool checkResidual = true;
 
         // Debug settings

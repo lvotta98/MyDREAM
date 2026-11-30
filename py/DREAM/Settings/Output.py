@@ -14,6 +14,7 @@ class Output:
         Constructor.
         """
         self.filename = filename
+        self.checkpoint_steps = 0
         self.savesettings = True
         self.timingstdout = False
         self.timingfile = True
@@ -61,6 +62,7 @@ class Output:
 
         :param dict data: Dictionary to load settings from.
         """
+        self.checkpoint_steps = int(scal(data.get('checkpoint_steps', 0)))
         self.filename = data['filename']
         self.timingstdout = bool(scal(data['timingstdout']))
         self.timingfile = bool(scal(data['timingfile']))
@@ -83,6 +85,7 @@ class Output:
 
         data = {
             'filename': self.filename,
+            'checkpoint_steps': self.checkpoint_steps,
             'savesettings': self.savesettings,
             'timingfile': self.timingfile,
             'timingstdout': self.timingstdout

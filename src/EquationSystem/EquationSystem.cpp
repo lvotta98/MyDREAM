@@ -2,6 +2,9 @@
  * Implementation the EquationSystem class.
  */
 
+#include "DREAM/OutputGeneratorSFile.hpp"
+#include "DREAM/Settings/Settings.hpp"
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <softlib/Timer.h>
@@ -285,6 +288,7 @@ void EquationSystem::Solve() {
 
     Timer tim;
     len_t istep = 0;    // Number of times 'solver->Solve()' has been called...
+    const int_t checkpointSteps=settings->GetInteger("output/checkpoint_steps");
     while (!timestepper->IsFinished()) {
         // Take step
         real_t tNext = timestepper->NextTime();
@@ -314,6 +318,14 @@ void EquationSystem::Solve() {
                 this->times.push_back(tNext);
 
                 otherQuantityHandler->StoreAll(tNext);
+                if (checkpointSteps>0 && (times.size()-1)%checkpointSteps==0) {
+                    const auto path=settings->GetString("output/filename")+".checkpoint.h5";
+                    const auto temp=path+".part.h5";
+                    OutputGeneratorSFile snapshot(this,temp);
+                    snapshot.Save();
+                    if (std::rename(temp.c_str(),path.c_str())!=0)
+                        throw EquationSystemException("Could not publish checkpoint %s.",path.c_str());
+                }
             } else
                 unknowns.SaveStep(tNext, false);
 

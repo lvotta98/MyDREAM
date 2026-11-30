@@ -5,6 +5,7 @@
  */
 
 #include <iostream>
+#include "DREAM/EquationSystem.hpp"
 #include "DREAM/IO.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/TimeStepper/TimeStepperIonization.hpp"
@@ -21,10 +22,10 @@ TimeStepperIonization::TimeStepperIonization(
 	const real_t tMax, const real_t dt0, const real_t dtMax,
 	FVM::UnknownQuantityHandler *u, EquationSystem *eqsys,
 	const real_t automaticstep, const real_t safetyfactor,
-	const real_t minSaveDt, const real_t alpha
+	const real_t minSaveDt, const real_t alpha, const int_t maxRetries
 ) : TimeStepper(u, eqsys), tMax(tMax), dt0(dt0), dtMax(dtMax),
 	minSaveDt(minSaveDt), automaticstep(automaticstep),
-	safetyfactor(safetyfactor), alpha(alpha)
+	safetyfactor(safetyfactor), alpha(alpha), maxRetries(maxRetries)
 {
 	if (tMax < dt0)
 		throw TimeStepperException("TimeStepperIonization: Maximum time must be greater than initial time step.");
@@ -81,6 +82,12 @@ real_t TimeStepperIonization::GetIonizationTimeScale() {
  * Return the time for the next time step.
  */
 real_t TimeStepperIonization::NextTime() {
+    inTrial=true;
+    if (retryDt>0) {
+        dt=retryDt;
+        retryDt=0;
+        return currentTime+dt;
+    }
 	real_t timescale = GetIonizationTimeScale();
 
 	if (timescale == 0) {
@@ -106,8 +113,12 @@ real_t TimeStepperIonization::NextTime() {
 			this->dt = this->dtMax;
 	}
 
-	if ((this->currentTime+this->dt) > this->tMax)
+    if (maxRetries>0 && acceptedDt>0)
+        dt=std::min(dt,1.5*acceptedDt);
+	if ((this->currentTime+this->dt) > this->tMax) {
+        dt=tMax-currentTime;
 		return this->tMax;
+    }
 	else
 		return this->currentTime+this->dt;
 }
@@ -153,7 +164,23 @@ bool TimeStepperIonization::IsSaveStep() {
  * could implement a check to ensure that the ionization time
  * scale is always respected and re-run if it is not.
  */
+void TimeStepperIonization::HandleException(FVM::FVMException &ex) {
+    if (!inTrial || retries>=maxRetries || currentTime+dt*.5==currentTime)
+        TimeStepper::HandleException(ex);
+    auto &ids=*eqsys->GetNonTrivialUnknowns();
+    unknowns->RestoreSolution(ids);
+    const real_t *previous=unknowns->GetLongVector(ids);
+    solver->SetInitialGuess(previous);
+    delete [] previous;
+    retryDt=.5*dt;
+    retries++;
+    DREAM::IO::PrintInfo("Retrying ionization step at t=%.8e with dt=%.8e after %s",currentTime,retryDt,ex.what());
+}
+
 void TimeStepperIonization::ValidateStep() {
+    inTrial=false;
+    acceptedDt=dt;
+    retries=0;
 	if ((this->currentTime+this->dt) > this->tMax)
 		this->currentTime = this->tMax;
 	else

@@ -12,6 +12,7 @@ from ... helpers import scal
 
 TYPE_PRESCRIBED = 1
 TYPE_SELFCONSISTENT = 2
+TYPE_KINETIC = 3
 
 RECOMBINATION_RADIATION_INCLUDED = True
 RECOMBINATION_RADIATION_NEGLECTED = False
@@ -29,6 +30,7 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
         """
         super().__init__(settings=settings)
 
+        self.kinetic_atomic_power = False
         self.setType(ttype=ttype)
 
         self.temperature = None
@@ -94,8 +96,9 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
 
         - ``TYPE_PRESCRIBED``: Evolve according to prescribed function.
         - ``TYPE_SELFCONSISTENT``: Evolve self-consistently.
+        - ``TYPE_KINETIC``: Calculate scalar pressure divided by density on the bulk kinetic grid.
         """
-        if ttype == TYPE_PRESCRIBED:
+        if ttype in (TYPE_PRESCRIBED, TYPE_KINETIC):
             self.type = ttype
         elif ttype == TYPE_SELFCONSISTENT:
             self.type = ttype
@@ -106,7 +109,7 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
             if (self.radius) is None or (self.times is not None):
                 self.setInitialProfile(temperature=-1)
         else:
-            raise EquationException("T_cold: Unrecognized cold electron temperature type: {}".format(self.type))
+            raise EquationException("T_cold: Unrecognized cold electron temperature type: {}".format(ttype))
 
 
     def setRecombinationRadiation(self, recombination=RECOMBINATION_RADIATION_NEGLECTED):
@@ -144,9 +147,10 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
             
             if 'NBI' in data:
                 self.nbi.fromdict(data['NBI'])
-        else:
+        elif self.type != TYPE_KINETIC:
             raise EquationException("T_cold: Unrecognized cold electron temperature type: {}".format(self.type))
         
+        self.kinetic_atomic_power = bool(scal(data.get('kinetic_atomic_power', False)))
         if 'recombination' in data:
             self.recombination = data['recombination']
 
@@ -162,6 +166,8 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
         """
         data = { 'type': self.type }
         data['recombination'] = self.recombination
+        if self.type == TYPE_KINETIC:
+            data['kinetic_atomic_power'] = self.kinetic_atomic_power
         if self.type == TYPE_PRESCRIBED:
             data['data'] = {
                 'x': self.temperature,
@@ -180,7 +186,7 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
             if self.nbi is not None and self.nbi.enabled:
                 data['NBI'] = self.nbi.todict()
 
-        else:
+        elif self.type != TYPE_KINETIC:
             raise EquationException("T_cold: Unrecognized cold electron temperature type: {}".format(self.type))
 
         return data
@@ -207,7 +213,7 @@ class ColdElectronTemperature(PrescribedParameter,PrescribedInitialParameter,Unk
 
             self.verifySettingsPrescribedInitialData()
             self.transport.verifySettings()
-        else:
+        elif self.type != TYPE_KINETIC:
             raise EquationException("T_cold: Unrecognized equation type specified: {}.".format(self.type))
 
 

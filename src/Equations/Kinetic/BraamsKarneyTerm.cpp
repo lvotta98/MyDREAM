@@ -28,7 +28,15 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
       ions(s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_HOT_SELF && s->GetBool("collisions/bk_ions")?eq->GetHotTailCollisionHandler():nullptr),
       hotId(eq->GetUnknownID(OptionConstants::UQTY_F_HOT)),
       reId(runaway?eq->GetUnknownID(OptionConstants::UQTY_F_RE):hotId),ir(ir),hotOffset(hOff),reOffset(rOff),split(hot->GetMomentumGrid(ir)->GetNCells()),
-      logLambda(s->GetReal("collisions/bk_log")) {
+      logLambda(s->GetReal("collisions/bk_log")),
+      referenceTemperature(s->GetReal("collisions/bk_reference_T")),
+      fittedFlux(s->GetBool("collisions/bk_fitted_flux")),
+      followBulk(s->GetBool("collisions/bk_reference_bulk")),
+      atomicPower(s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
+      kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC) {
+    if (followBulk && (s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_KINETIC ||
+                      s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED))
+        throw SettingsException("A following BK tangent requires the kinetic bulk temperature and linearized BK.");
     Vector pf=faces(hot,ir,false), hotPitch=faces(hot,ir,true), rePitch, edges=hotPitch;
     appendVolumes(volume,hot,ir);
     if (runaway) {
@@ -78,13 +86,14 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
                 throw SettingsException("Single-grid suprathermal BK requires the absorbing BC_F_0 outer face.");
             o.kernel.SetAbsorbingOuterFace();
         }
+        if (fittedFlux) o.kernel.PrepareFittedFlux();
         norm+=weight;
         if (s->GetInteger("collisions/kinetic_ee")==OptionConstants::KINETIC_EE_BK_LINEARIZED) {
             double n=s->GetReal("collisions/bk_reference_n"), T=s->GetReal("collisions/bk_reference_T");
             if (!(std::isfinite(n) && n>0 && std::isfinite(T) && T>0)) throw SettingsException("Invalid reference Juttner distribution.");
             for (size_t j=0;j<o.kernel.Pitch().size();j++) for (double p:o.kernel.Momentum())
                 o.reference.push_back(Constants::RelativisticMaxwellian(p,n,T));
-            o.referenceFlux=o.kernel.Flux(o.reference.data(),logLambda);
+            o.referenceFlux=fittedFlux ? o.kernel.FittedFlux(o.reference.data(),logLambda,T/Constants::mc2inEV) : o.kernel.Flux(o.reference.data(),logLambda);
         }
         for (double x:o.kernel.Pitch()) for (int i=0;i<(int)pf.size()-1;i++) {
             const bool upper=i>=(int)hot->GetNp1(ir);
@@ -100,9 +109,19 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
             const double centre=g->GetMomentumGrid(ir)->GetP2(j);
             int near=std::clamp(j+(x0>centre?1:-1),0,nxi-1);
             if (g->IsNegativePitchTrappedIgnorableCell(ir,near)) near=j;
-            double fraction=near==j?0:(x0-centre)/(g->GetMomentumGrid(ir)->GetP2(near)-centre);
+            double fraction=fittedFlux || near==j?0:(x0-centre)/(g->GetMomentumGrid(ir)->GetP2(near)-centre);
             const int base=upper ? split+i-hot->GetNp1(ir) : i;
             o.samples.push_back({base+j*np,base+near*np,fraction});
+        }
+    }
+    if (fittedFlux && kineticTemperature) {
+        const auto np=hot->GetNp1(ir);
+        thermalWeight.resize(np);
+        for (len_t k=0;k<(len_t)split;k++) thermalWeight[k%np]+=2*M_PI*volume[k];
+        for (double p:orbits.front().kernel.Momentum()) {
+            const double g=std::hypot(1.,p);
+            particleEnergy.push_back(p*p/(g+1));
+            particlePressure.push_back(p*p/(3*g));
         }
     }
     for (auto &o:orbits) o.weight/=norm;
@@ -123,7 +142,7 @@ void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double tempe
     Vector slowing(np),scatter(np);
     const auto &pf=o.kernel.MomentumFaces(), &xf=o.kernel.PitchFaces();
     for (int i=0;i<np;i++) {
-        if (i) slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(ir,pf[i],logLambda);
+        if (i && !atomicPower) slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(ir,pf[i],logLambda);
         scatter[i]=ions->GetNuD()->evaluateIonAndBoundAtP(ir,p[i],logLambda);
     }
     for (auto &face:f) {
@@ -141,9 +160,49 @@ void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double tempe
             diffusion=.5*(1-xf[j]*xf[j])*scatter[i];
         }
         double rate=3.759274274473965e-19*logLambda;
+        if (fittedFlux) {
+            // Positive upwind ion drag and centered ion diffusion share the
+            // fitted electron face. Keep the drift separate from stiff diffusion.
+            face.stencil[0].second+=(std::max(0.,drag)+diffusion/spacing)/rate;
+            face.stencil[1].second+=(std::min(0.,drag)-diffusion/spacing)/rate;
+            face.drift+=drag/rate;
+            continue;
+        }
         face.stencil.emplace_back(face.left,(w*drag+diffusion/spacing)/rate);
         face.stencil.emplace_back(face.right,((1-w)*drag-diffusion/spacing)/rate);
     }
+}
+
+// Fit a sampled Juttner distribution to the native hot-grid density and
+// pressure. This makes the physical pressure closure and the fitted flux agree
+// at equilibrium even with a finite cutoff or a cold, graded mesh.
+double BKSurface::MatchBulkTemperature(double target,Vector &shape) const {
+    auto pressure=[&](double theta) {
+        double number=0,moment=0;
+        for (size_t i=0;i<thermalWeight.size();i++) {
+            double w=thermalWeight[i]*std::exp(-(particleEnergy[i]-particleEnergy[0])/theta);
+            number+=w; moment+=w*particlePressure[i];
+        }
+        return moment/number;
+    };
+    double low=std::max((particleEnergy[1]-particleEnergy[0])/1000.,1e-16);
+    double high=std::max(2*target,2*low);
+    while (pressure(high)<target && high<1e7) high*=2;
+    if (pressure(high)<target)
+        throw FVM::FVMException("No finite-temperature Juttner state matches the bulk pressure at radius %zu.",ir);
+    for (int k=0;k<50;k++) {
+        double mid=.5*(low+high);
+        if (pressure(mid)>target) high=mid;
+        else low=mid;
+    }
+    double theta=.5*(low+high),density=0;
+    shape.resize(particleEnergy.size());
+    for (size_t i=0;i<shape.size();i++) {
+        shape[i]=std::exp(-(particleEnergy[i]-particleEnergy[0])/theta);
+        if (i<thermalWeight.size()) density+=thermalWeight[i]*shape[i];
+    }
+    for (auto &x:shape) x/=density;
+    return theta;
 }
 
 void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
@@ -159,18 +218,40 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
         hotTransfer[left/hot->GetNp1(ir)]+=amount;
         if (right>=split) reTransfer[(right-split)/runaway->GetNp1(ir)]+=amount;
     };
+    const double temperature=u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir];
+    double bulkTheta=temperature/Constants::mc2inEV;
+    Vector bulkReference;
+    if (fittedFlux && kineticTemperature && (followBulk || orbits.front().reference.empty()))
+        bulkTheta=MatchBulkTemperature(bulkTheta,bulkReference);
+    if (followBulk) {
+        const double n=hot->IntegralMomentumAtRadius(ir,values.data());
+        if (!(temperature>0 && n>0)) throw SettingsException("Invalid kinetic tangent reference on surface %zu.",ir);
+        if (bulkReference.empty()) {
+            for (double p:orbits.front().kernel.Momentum())
+                bulkReference.push_back(Constants::RelativisticMaxwellian(p,n,temperature));
+        } else for (auto &v:bulkReference) v*=n;
+    }
     for (auto &o:orbits) {
+        const double theta=(o.reference.empty() || followBulk) ? bulkTheta : referenceTemperature/Constants::mc2inEV;
+        auto electronFlux=[&](const double *b,const double *ref=nullptr) {
+            return fittedFlux ? o.kernel.FittedFlux(b,logLambda,theta,ref,ref?&o.referenceFlux:nullptr) : o.kernel.Flux(b,logLambda);
+        };
+        if (followBulk) {
+            for (size_t j=0;j<o.kernel.Pitch().size();j++)
+                std::copy(bulkReference.begin(),bulkReference.end(),o.reference.begin()+j*bulkReference.size());
+            o.referenceFlux=electronFlux(o.reference.data());
+        }
         Vector b;
         b.reserve(o.samples.size());
         for (auto s:o.samples) b.push_back((1-s.fraction)*values[s.cell]+s.fraction*values[s.neighbour]);
         std::vector<BraamsKarney::Face> flux;
-        if (o.reference.empty()) flux=o.kernel.Flux(b.data(),logLambda);
+        if (o.reference.empty()) flux=electronFlux(b.data());
         else {
             // Affine tangent Q(f,F0) + Q(F0,f-F0), including the
             // equilibrium discretization residual and both boundary integrals.
             flux=o.referenceFlux;
             for (size_t i=0;i<b.size();i++) b[i]-=o.reference[i];
-            for (const auto &face:o.kernel.Flux(b.data(),logLambda)) {
+            for (const auto &face:electronFlux(b.data(),o.reference.data())) {
                 int left=o.samples[face.left].cell,right=o.samples[face.right].cell;
                 if (left==right) continue;
                 double value=0;
@@ -189,6 +270,21 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
             int left=o.samples[face.left].cell, right=face.right<0?-1:o.samples[face.right].cell;
             if (left==right) continue;
             const bool interface=right<0 || (left<split && right>=split);
+            if (fittedFlux) {
+                // Evaluate the flux before its divergence. Summing matrix rows
+                // first loses the much smaller physical transport in a cold,
+                // almost isotropic plasma at the trapped-passing boundary.
+                const double small=std::min(face.stencil[0].second,-face.stencil[1].second);
+                double net=small*(values[left]-values[right])
+                    +face.drift*values[face.drift>=0?left:right];
+                net*=face.area*o.weight;
+                fieldResidual[left]+=net/volume[left];
+                fieldResidual[right]-=net/volume[right];
+                if (interface) {
+                    fieldTransfer+=2*M_PI*net;
+                    record(left,right,2*M_PI*net);
+                }
+            }
             for (auto [k,v]:face.stencil) {
                 const double amount=v*face.area*o.weight;
                 const auto sample=o.samples[k];
@@ -197,7 +293,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                     if (right>=0) rows[right][col]-=value/volume[right];
                     if (interface) {
                         boundary[col]+=2*M_PI*value;
-                        record(left,right,2*M_PI*value*values[col]);
+                        if (!fittedFlux) record(left,right,2*M_PI*value*values[col]);
                     }
                 };
                 add(sample.cell,amount*(1-sample.fraction));
@@ -212,7 +308,7 @@ void BKSurface::Residual(int row,double *out) const {
     const int start=row?split:0, end=row?values.size():split;
     for (int i=start;i<end;i++) {
         out[(row?reOffset:hotOffset)+i-start]+=fieldResidual[i];
-        for (auto [k,v]:rows[i]) out[(row?reOffset:hotOffset)+i-start]+=v*values[k];
+        if (!fittedFlux) for (auto [k,v]:rows[i]) out[(row?reOffset:hotOffset)+i-start]+=v*values[k];
     }
 }
 
@@ -229,7 +325,18 @@ bool BKSurface::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
     return true;
 }
 
+double BKSurface::RoundingScale(int row,len_t cell) const {
+    if (!fittedFlux) return 0;
+    double bound=0.;
+    for (const auto &[k,a]:rows[(row?split:0)+cell]) {
+        double magnitude=std::abs(values[k]);
+        bound+=std::abs(a)*.5*(std::nextafter(magnitude,INFINITY)-magnitude);
+    }
+    return bound;
+}
+
 double BKSurface::Transfer() const {
+    if (fittedFlux) return fieldTransfer;
     double flux=fieldTransfer;
     for (auto [k,v]:boundary) flux+=v*values[k];
     return flux;

@@ -45,6 +45,8 @@ class Solver:
         self.debug_iteration = 1
         self.debug_rescaled = False
 
+        self.kinetic_krylov = 0
+        self.anderson_depth = 0
         self.backupsolver = None
         self.tolerance = ToleranceSettings()
         self.preconditioner = Preconditioner()
@@ -214,6 +216,8 @@ class Solver:
         if 'saveconvergenceinfo' in data:
             self.saveconvergenceinfo = bool(scal(data['saveconvergenceinfo']))
 
+        self.kinetic_krylov = int(scal(data.get('kinetic_krylov', 0)))
+        self.anderson_depth = int(scal(data.get('anderson_depth', 0)))
         if 'savestatistics' in data:
             self.savestatistics = bool(scal(data['savestatistics']))
 
@@ -277,6 +281,8 @@ class Solver:
                 data['backupsolver'] = self.backupsolver
 
             data['savestatistics'] = self.savestatistics
+            data['anderson_depth'] = self.anderson_depth
+            data['kinetic_krylov'] = self.kinetic_krylov
 
         return data
 

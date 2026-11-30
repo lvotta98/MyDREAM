@@ -40,8 +40,9 @@ KineticEquationTermIntegratedOverMomentum::KineticEquationTermIntegratedOverMome
 KineticEquationTermIntegratedOverMomentum::~KineticEquationTermIntegratedOverMomentum(){
     deallocateKineticStorage();
     MatDestroy(&this->CsetElements);
-    for (len_t i=0; i < unknowns->GetNUnknowns(); i++)
-        MatDestroy(this->CsetJacobian+i);
+    if (this->CsetJacobian)
+        for (len_t i=0; i < unknowns->GetNUnknowns(); i++)
+            MatDestroy(this->CsetJacobian+i);
         
     delete [] this->CsetJacobian;
 	if (this->kineticOperator != nullptr)
@@ -71,7 +72,11 @@ void KineticEquationTermIntegratedOverMomentum::allocateKineticStorage(){
         if(Ni>maxMGN)
             maxMGN = Ni;
     }
-    kineticMatrix     = new FVM::Matrix(NCells,NCells,nnzPerRow);
+    // Off-diagonal derivatives can have more columns than this kinetic grid.
+    len_t columns = NCells;
+    for (len_t i=0; i<unknowns->GetNUnknowns(); i++)
+        columns = std::max(columns, unknowns->GetUnknown(i)->NumberOfElements());
+    kineticMatrix = new FVM::Matrix(NCells, columns, nnzPerRow);
     integrationMatrix = new FVM::Matrix(nr, NCells, maxMGN);
     kineticVector = new PetscScalar[NCells];
     fluidVector   = new PetscScalar[nr];
@@ -194,6 +199,7 @@ bool KineticEquationTermIntegratedOverMomentum::SetJacobianBlock(const len_t /*u
     const real_t *f = unknowns->GetUnknownData(id_f);
     bool contributes = kineticOperator->SetJacobianBlock(id_f, derivId, kineticMatrix, f);
     kineticMatrix->Assemble();
+    if (!contributes) return false;
     
     // performs matrix multiplication C = A*B
     if (this->CsetJacobian[derivId] == nullptr)

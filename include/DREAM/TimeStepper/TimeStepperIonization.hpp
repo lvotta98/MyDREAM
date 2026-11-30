@@ -17,7 +17,9 @@ namespace DREAM {
 		real_t alpha = 0;
 
 		real_t currentTime=0;
-		real_t tscale0 = 0, dt;
+		real_t tscale0 = 0, dt=0, acceptedDt=0, retryDt=0;
+        int_t maxRetries=0, retries=0;
+        bool inTrial=false;
 		len_t id_n_cold;
 		len_t currentStep = 0;
 
@@ -30,7 +32,7 @@ namespace DREAM {
 			const real_t tMax, const real_t dt0, const real_t dtMax,
 			FVM::UnknownQuantityHandler*, EquationSystem*,
 			const real_t automaticstep, const real_t safetyfactor,
-			const real_t minSaveDt, const real_t alpha
+			const real_t minSaveDt, const real_t alpha, const int_t maxRetries=0
 		);
 		~TimeStepperIonization();
 
@@ -40,6 +42,7 @@ namespace DREAM {
 		virtual real_t MaxTime() const override;
 		virtual real_t NextTime() override;
 		virtual void ValidateStep() override;
+        void HandleException(FVM::FVMException&) override;
 
 		real_t GetIonizationTimeScale();
 

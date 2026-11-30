@@ -105,6 +105,8 @@ BraamsKarney::BraamsKarney(Vector momentumFaces, Vector pitchFaces, int harmonic
     for (int j=0;j<nx;j++) x.push_back((xf[j]+xf[j+1])/2);
     for (int j=0;j<nx;j++) for (int i=0;i<np;i++)
         volume.push_back(p[i]*p[i]*(pf[i+1]-pf[i])*(xf[j+1]-xf[j]));
+    for (int dir=0;dir<2;dir++) for (double xi:(dir==0?x:xf))
+        for (int l=0;l<modes;l++) angularBasis[dir].push_back(legendre(l,xi));
     // Weighted least-squares projection from DREAM pitch centres.
     Vector basis(modes*nx), gram(modes*modes);
     for (int l=0;l<modes;l++) for (int j=0;j<nx;j++) basis[l*nx+j]=legendre(l,x[j])[0];
@@ -162,8 +164,14 @@ BraamsKarney::Potentials BraamsKarney::SolvePotentials(const double *b) const {
     for (auto &v:h) v.resize(n*modes);
     for (int l=0;l<modes;l++) {
         Vector source(n),rhs(n);
-        for (int i=0;i<np;i++) for (int j=0;j<nx;j++)
-            source[i]+=project[l*nx+j]*b[j*np+i];
+        for (int i=0;i<np;i++) {
+            // Remove the exactly constant pitch component before projection.
+            // Differentiating a spurious higher harmonic is severe near p=0.
+            source[i]=l==0 ? b[i] : 0;
+            for (int j=1;j<nx;j++)
+                source[i]+=project[l*nx+j]*(b[j*np+i]-b[i]);
+        }
+        if (std::none_of(source.begin(),source.end(),[](double v){return v!=0;})) continue;
         for (int k=0;k<5;k++) {
             const int order=std::array<int,5>{0,2,2,1,1}[k];
             if (k==0 || k==3) rhs=source;
@@ -177,38 +185,217 @@ BraamsKarney::Potentials BraamsKarney::SolvePotentials(const double *b) const {
     return h;
 }
 
-std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *background, double coulombLog) const {
+// Symmetric energy projection of the angularly integrated Beliaev--Budker
+// tensor. With v=d(gamma)/dp, the kernel is p^2 q^2 int v.U.v dmu/4.
+// Relative rapidity removes the integrable singularity at p=q, mu=1.
+void BraamsKarney::PrepareFittedFlux() {
+    if (absorbingOuter) throw std::invalid_argument("Fitted BK requires a closed combined momentum domain.");
+    pairKernel.assign(np*np,0.);
+    const int order=32;
+    auto *quad=gsl_integration_glfixed_table_alloc(order);
+    for (int i=1;i<np;i++) for (int k=1;k<=i;k++) {
+        double u=pf[i], q=pf[k], g=std::hypot(1.,u), gp=std::hypot(1.,q);
+        double lo=std::asinh(u)-std::asinh(q), hi=std::asinh(u)+std::asinh(q), integral=0;
+        for (int a=0;a<order;a++) {
+            double y,weight;
+            gsl_integration_glfixed_point(lo,hi,a,&y,&weight,quad);
+            double ommu=2*std::sinh((y+lo)/2)*std::sinh((y-lo)/2)/(u*q);
+            double opmu=2*std::sinh((hi+y)/2)*std::sinh((hi-y)/2)/(u*q);
+            double rw=1./std::tanh(y);
+            integral+=weight*rw*rw*ommu*opmu;
+        }
+        pairKernel[i*np+k]=pairKernel[k*np+i]=.25*std::pow(u*q,3)/(g*gp)*integral;
+    }
+    gsl_integration_glfixed_table_free(quad);
+}
+
+namespace {
+    // B(z) and the left weight of the exponentially fitted face average.
+    double bernoulli(double z) {
+        if (std::abs(z)<1e-4) return 1-z/2+z*z/12;
+        if (z>50) return z*std::exp(-z);
+        return z/std::expm1(z);
+    }
+    double leftWeight(double z) {
+        if (z<1e-4) return .5-z/12+z*z*z/720;
+        return (1-bernoulli(z))/z;
+    }
+    double logSlope(const double *b,int index,int step,const Vector& nodes,int at) {
+        const int lo=std::max(0,at-1),hi=std::min(int(nodes.size())-1,at+1);
+        double a=b[index+(lo-at)*step],c=b[index+(hi-at)*step];
+        return (a>0 && c>0) ? (std::log(c)-std::log(a))/(nodes[hi]-nodes[lo]) : 0.;
+    }
+}
+std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *b,double log) const {
+    return BuildFlux(b,log,0,nullptr);
+}
+namespace {
+    std::array<double,2> transitionRates(double drift,double conductance) {
+        double z=conductance>0 ? drift/conductance : 0.;
+        double small=conductance>0 && std::abs(z)<700 ? conductance*bernoulli(std::abs(z)) : 0.;
+        return {small+std::max(0.,drift),-small+std::min(0.,drift)};
+    }
+}
+std::vector<BraamsKarney::Face> BraamsKarney::FittedFlux(const double *b,double log,double theta,
+    const double *ref,const std::vector<Face> *test) const {
+    if (!(theta>0) || !std::isfinite(theta) || pairKernel.empty())
+        throw std::invalid_argument("Invalid temperature or grid for fitted BK flux.");
+    auto faces=BuildFlux(b,log,theta,ref);
+    const int radial=nx*(np-1);
+    Vector de(np);
+    for (int i=1;i<np;i++) de[i]=(p[i]-p[i-1])*(p[i]+p[i-1])/(std::hypot(1.,p[i])+std::hypot(1.,p[i-1]));
+    if (ref) {
+        if (!test || test->size()!=faces.size()) throw std::invalid_argument("Missing BK test-particle flux.");
+        // Implicit derivative of the energy constraint at detailed balance.
+        double defect=0,response=0;
+        for (int k=0;k<radial;k++) {
+            const auto &f=faces[k];
+            const auto &st=(*test)[k].stencil;
+            double e=de[f.right%np],weight=f.area*e;
+            defect+=weight*(st[0].second*b[f.left]+st[1].second*b[f.right]+f.stencil[0].second*ref[f.left]);
+            response+=weight*e*st[0].second*ref[f.left];
+        }
+        if (response>0) for (int k=0;k<radial;k++)
+            faces[k].stencil[0].second-=defect/response*de[faces[k].right%np]*(*test)[k].stencil[0].second;
+        return faces;
+    }
+    // A scalar energy Lagrange multiplier tilts the normal SG rates. Thus the
+    // closed-domain energy moment vanishes without introducing negative rates.
+    // For a signed Newton trial only the metric of this projection uses f_+.
+    auto moment=[&](double lambda) {
+        double energy=0,scale=0;
+        for (int k=0;k<radial;k++) {
+            auto &f=faces[k];
+            double e=de[f.right%np];
+            auto rate=transitionRates(f.drift+lambda*e*f.conductance,f.conductance);
+            double gain=f.area*e*rate[0]*std::max(0.,b[f.left]);
+            double loss=f.area*e*rate[1]*std::max(0.,b[f.right]);
+            energy+=gain+loss;
+            scale+=gain-loss;
+        }
+        return std::pair<double,double>(energy,scale);
+    };
+    auto [defect,scale]=moment(0);
+    if (std::abs(defect)<=2e-13*scale) return faces;
+    // The first/last occupied energy level can lie at an endpoint of
+    // the realizable interval (e.g. a cold delta source).
+    bool lower=false,upper=false;
+    for (int k=0;k<radial;k++) {
+        auto &f=faces[k];
+        lower|=b[f.right]>0 && f.conductance>0;
+        upper|=b[f.left]>0 && f.conductance>0;
+    }
+    if (!lower || !upper) {
+        for (int k=0;k<radial;k++) {
+            auto &f=faces[k];
+            if (!lower) f.stencil[0].second=0;
+            if (!upper) f.stencil[1].second=0;
+            f.drift=f.stencil[0].second+f.stencil[1].second;
+        }
+        return faces;
+    }
+    double lo=0,hi=0,step=1/theta;
+    if (defect>0) {
+        lo=-step;
+        for (int k=0;k<60 && moment(lo).first>0;k++) lo*=2;
+    } else {
+        hi=step;
+        for (int k=0;k<60 && moment(hi).first<0;k++) hi*=2;
+    }
+    // A safeguarded secant step is fast for near-thermal states. Stop on
+    // the energy defect relative to the one-way energy traffic.
+    double flo=moment(lo).first,fhi=moment(hi).first,lambda=0;
+    if (flo>0 || fhi<0) throw std::runtime_error("Fitted BK energy projection has no finite bracket.");
+    for (int k=0;k<60;k++) {
+        lambda=(lo*fhi-hi*flo)/(fhi-flo);
+        if (!(lambda>lo && lambda<hi) || k%5==4) lambda=(lo+hi)/2;
+        auto [value,norm]=moment(lambda);
+        if (std::abs(value)<=2e-13*norm) break;
+        if (value>0) {hi=lambda; fhi=value;}
+        else {lo=lambda; flo=value;}
+    }
+    for (int k=0;k<radial;k++) {
+        auto &f=faces[k];
+        f.drift+=lambda*de[f.right%np]*f.conductance;
+        auto rate=transitionRates(f.drift,f.conductance);
+        f.stencil[0].second=rate[0]; f.stencil[1].second=rate[1];
+    }
+    return faces;
+}
+std::vector<BraamsKarney::Face> BraamsKarney::BuildFlux(const double *background,double coulombLog,
+    double theta,const double *reference) const {
     if (!(coulombLog>0) || !std::isfinite(coulombLog)) throw std::invalid_argument("Invalid BK Coulomb logarithm.");
     const auto h=SolvePotentials(background);
+    Vector velocity(np),isoDrag(np),isoDiffusion(np);
+    if (theta>0) {
+        Vector isotropic(np),faceSource(np),energySlope(np);
+        for (int i=0;i<np;i++) for (int j=0;j<nx;j++)
+            isotropic[i]+=.5*(xf[j+1]-xf[j])*background[j*np+i];
+        for (int k=1;k<np;k++) {
+            double dp=p[k]-p[k-1];
+            velocity[k]=(p[k]+p[k-1])/(std::hypot(1.,p[k])+std::hypot(1.,p[k-1]));
+            double de=dp*velocity[k],w=leftWeight(de/theta);
+            faceSource[k]=dp*(w*isotropic[k-1]+(1-w)*isotropic[k]);
+            energySlope[k]=(isotropic[k]-isotropic[k-1])/velocity[k];
+        }
+        for (int i=1;i<np;i++) for (int k=1;k<np;k++) {
+            double weight=pairKernel[i*np+k]/(pf[i]*pf[i]*velocity[i]);
+            isoDrag[i]+=weight*energySlope[k];
+            isoDiffusion[i]+=weight*faceSource[k]/velocity[i];
+        }
+    }
     std::vector<Face> faces;
     const double rate=3.759274274473965e-19*coulombLog;
+    // Potential derivatives depend on momentum and harmonic alone. Evaluate each
+    // once for all local pitch faces on this orbit.
+    struct Harmonic {double mixed, drag, diffusion, angular;};
+    std::array<std::vector<Harmonic>,2> coeff;
+    for (int dir=0;dir<2;dir++) {
+        bool radial=dir==0;
+        coeff[dir].resize((np+1)*modes);
+        for (int i=radial?1:0;i<np+(radial && absorbingOuter);i++) {
+            double u=radial?pf[i]:p[i],g=std::hypot(1.,u);
+            for (int l=(radial && theta>0)?1:0;l<modes;l++) {
+                const auto &st=(radial?faceStencil:centreStencil)[2*i+l%2];
+                double U=0,Up=0,Upp=0,V=0,Pi=0,Pip=0;
+                for (int k=0;k<5;k++) {
+                    const int off=l*(np+1)+st.index[k];
+                    const double H=4*h[2][off]-h[1][off], G=2*h[4][off]-h[3][off];
+                    U+=st.weights[0][k]*H;
+                    Up+=st.weights[1][k]*H;
+                    Upp+=st.weights[2][k]*H;
+                    V+=st.weights[0][k]*(4*h[2][off]+h[1][off]);
+                    Pi+=st.weights[0][k]*G;
+                    Pip+=st.weights[1][k]*G;
+                }
+                auto &c=coeff[dir][i*modes+l];
+                c.mixed=g/(u*u)*(Up-U/u);
+                if (radial) {
+                    c.drag=g*Pip;
+                    c.diffusion=g*(g*g*Upp+u*Up-V);
+                } else {
+                    c.drag=Pi/(g*u*u);
+                    c.diffusion=(g*g*Up/u-V)/(g*u*u);
+                    c.angular=U/(g*u*u*u*u);
+                }
+            }
+        }
+    }
+    faces.reserve((np-1+absorbingOuter)*nx+np*(nx-1));
     for (int dir=0;dir<2;dir++) for (int j=dir;j<nx;j++) for (int i=1-dir;i<np+(dir==0 && absorbingOuter);i++) {
         const bool radial=dir==0;
-        const double u=radial?pf[i]:p[i], xi=radial?x[j]:xf[j];
-        const double g=std::hypot(1.,u), s2=1-xi*xi;
-        double friction=0, diagonal=0, mixed=0;
-        for (int l=0;l<modes;l++) {
-            const auto &st=(radial?faceStencil:centreStencil)[2*i+l%2];
-            auto angular=legendre(l,xi);
-            double U=0,Up=0,Upp=0,V=0,Pi=0,Pip=0;
-            for (int k=0;k<5;k++) {
-                const int off=l*(np+1)+st.index[k];
-                const double H=4*h[2][off]-h[1][off], G=2*h[4][off]-h[3][off];
-                U+=st.weights[0][k]*H;
-                Up+=st.weights[1][k]*H;
-                Upp+=st.weights[2][k]*H;
-                V+=st.weights[0][k]*(4*h[2][off]+h[1][off]);
-                Pi+=st.weights[0][k]*G;
-                Pip+=st.weights[1][k]*G;
-            }
-            mixed+=g*s2/(u*u)*(Up-U/u)*angular[1];
+        const double u=radial?pf[i]:p[i], xi=radial?x[j]:xf[j],s2=1-xi*xi;
+        bool directMonopole=radial && theta>0;
+        double friction=directMonopole?isoDrag[i]:0, diagonal=directMonopole?isoDiffusion[i]:0, mixed=0;
+        for (int l=directMonopole?1:0;l<modes;l++) {
+            const auto &c=coeff[dir][i*modes+l];
+            const auto &a=angularBasis[dir][j*modes+l];
+            mixed+=s2*c.mixed*a[1];
             if (radial) {
-                friction+=g*Pip*angular[0];
-                diagonal+=g*(g*g*Upp+u*Up-V)*angular[0];
+                friction+=c.drag*a[0]; diagonal+=c.diffusion*a[0];
             } else {
-                friction+=s2/(g*u*u)*Pi*angular[1];
-                diagonal+=s2/(g*u*u)*((s2*angular[2]-xi*angular[1])*U/(u*u)
-                    +(g*g*Up/u-V)*angular[0]);
+                friction+=s2*c.drag*a[1];
+                diagonal+=s2*(c.diffusion*a[0]+c.angular*(s2*a[2]-xi*a[1]));
             }
         }
         const int right=j*np+i, left=right-(radial?1:np);
@@ -225,6 +412,32 @@ std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *background, dou
         const double spacing=radial?p[i]-p[i-1]:x[j]-x[j-1];
         const double w=radial?(p[i]-u)/spacing:(x[j]-xi)/spacing;
         Face f{left,right,area*rate,{}};
+        if (theta>0) {
+            // Treat the transverse diffusion as a drift with a lagged logarithmic
+            // gradient. Each frozen face then has nonnegative transition rates.
+            const auto *state=reference?reference:background;
+            if (mixed!=0) {
+                const auto &transverse=radial?x:p;
+                const int step=radial?np:1,at=radial?j:i;
+                friction-=mixed*(w*logSlope(state,left,step,transverse,at)
+                                +(1-w)*logSlope(state,right,step,transverse,at));
+            }
+            if (reference) {
+                // At a Juttner reference the normal Peclet number is known
+                // exactly. Differentiate the two SG rates including D[b].
+                double slope=radial ? -velocity[i]/theta : 0.;
+                f.stencil.emplace_back(left,bernoulli(-slope*spacing)*(friction-diagonal*slope));
+            } else {
+                double conductance=diagonal/spacing;
+                f.drift=friction;
+                f.conductance=std::max(0.,conductance);
+                auto rates=transitionRates(f.drift,f.conductance);
+                f.stencil.emplace_back(left,rates[0]);
+                f.stencil.emplace_back(right,rates[1]);
+            }
+            faces.push_back(std::move(f));
+            continue;
+        }
         if (radial) normalFlux(f,p,i,u,j*np,1,friction,diagonal);
         else normalFlux(f,x,j,xi,i,np,friction,diagonal);
         if (radial) {

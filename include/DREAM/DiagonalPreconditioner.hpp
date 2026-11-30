@@ -45,6 +45,7 @@ namespace DREAM {
         void RescaleMatrix(FVM::Matrix*);
         void RescaleRHSVector(Vec);
 
+        void ScaleUnknownVector(Vec v) const { VecPointwiseDivide(v,v,iuqn); }
         void UnscaleUnknownVector(Vec);
     };
 }

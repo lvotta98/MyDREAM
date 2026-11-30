@@ -225,6 +225,12 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
             gridtype, eqsys,
             s, true, false
         );
+        // The density moment needs the same radial flux as the kinetic
+        // equation where an orbit is passing on one surface and trapped on
+        // the next. The mirrored negative-pitch constraint rows have zero
+        // phase-space volume.
+        if (!isReducedEquation && grid->HasTrapped())
+            (*transport)->AddBoundaryCondition(new FVM::BC::PXiInternalTrapping(grid, *transport));
     }
 
     // EXTERNAL BOUNDARY CONDITIONS

@@ -39,5 +39,21 @@ bool DREAMTESTS::_DREAM::BraamsKarney::Run(bool) {
         return false;
     }
     PrintOK("BK preserves pitch reflection and particle balance on a graded grid.");
+    kernel.PrepareFittedFlux();
+    Kernel::Vector delta(initial.size(),0);
+    for (int j=0;j<nx;j++) delta[j*np]=1e21;
+    for (const auto &f:{initial,delta}) {
+        double energy=0,throughput=0;
+        for (const auto &face:kernel.FittedFlux(f.data(),15.,.04)) {
+            const double l=face.stencil[0].second,r=face.stencil[1].second;
+            if (!(l>=0 && r<=0)) {PrintError("BK transition rate changes sign."); return false;}
+            const double a=kernel.Momentum()[face.left%np], b=kernel.Momentum()[face.right%np];
+            double de=(b-a)*(b+a)/(std::hypot(1.,a)+std::hypot(1.,b));
+            double amount=de*face.area*(l*f[face.left]+r*f[face.right]);
+            energy+=amount; throughput+=std::abs(amount);
+        }
+        if (std::abs(energy)>1e-10*throughput) {PrintError("Fitted BK violates energy conservation."); return false;}
+    }
+    PrintOK("Fitted BK preserves nonnegative face rates and the closed energy moment.");
     return true;
 }

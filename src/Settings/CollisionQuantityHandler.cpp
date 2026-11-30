@@ -26,6 +26,8 @@ void SimulationGenerator::DefineOptions_CollisionQuantityHandler(
     s->DefineSetting(MODNAME "/kinetic_log", "Prescribed stock kinetic Coulomb logarithm, zero selects stock formula", (real_t)0);
     s->DefineSetting(MODNAME "/bk_orbits", "Number of poloidal quadrature points for BK", (int_t)16);
     s->DefineSetting(MODNAME "/bk_reference_n", "BK reference density (m^-3)", (real_t)1e+19);
+    s->DefineSetting(MODNAME "/bk_fitted_flux", "Use exponentially fitted face fluxes on the closed kinetic BK domain", false);
+    s->DefineSetting(MODNAME "/bk_reference_bulk", "Update tangent about the local kinetic bulk temperature and density", false);
     s->DefineSetting(MODNAME "/bk_reference_T", "BK reference temperature (eV)", (real_t)1000.0);
     s->DefineSetting(MODNAME "/p_core", "Warm-core interface (m_e c), zero disables", (real_t)0.0);
     s->DefineSetting(MODNAME "/cooling_rate", "Low momentum cooling rate (s^-1)", (real_t)0.0);
