@@ -136,15 +136,27 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         eqn->AddTerm(new BraamsKarneyTerm(grid,eqsys->bkAssembly,grid==eqsys->GetHotTailGrid()?0:1));
     }
     const double cooling=s->GetReal("collisions/cooling_rate");
-    if (cooling>0 && grid==eqsys->GetHotTailGrid()) {
+    len_t nt=0,nq=0;
+    const auto *times=s->GetRealArray("collisions/cooling_times",1,&nt);
+    const auto *rates=s->GetRealArray("collisions/cooling_rates",1,&nq);
+    if ((cooling>0 || nt || nq) && grid==eqsys->GetHotTailGrid()) {
         double pc=s->GetReal("collisions/cooling_cutoff"),duration=s->GetReal("collisions/cooling_duration");
         if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || pc<=0 ||
-            duration<=0)
+            (!nq && duration<=0))
             throw SettingsException("The kinetic cooling pulse requires a positive duration and a cutoff inside the hot p,xi grid.");
         for (len_t ir=0;ir<grid->GetNr();ir++)
             if (pc>grid->GetMomentumGrid(ir)->GetP1_f(grid->GetNp1(ir)))
                 throw SettingsException("Cooling cutoff exceeds the hot momentum domain at radius %zu.",ir);
-        eqn->AddTerm(new CoreCooling(grid,cooling,pc,duration));
+        if (nt || nq) {
+            if (!nq || nt!=nq+1 || cooling!=0 || duration!=0 || eqsys->losses ||
+                !(times[0]>=0) || !isfinite(pc))
+                throw SettingsException("Invalid cooling schedule or conflicting scalar pulse or kinetic losses.");
+            for (len_t i=0;i<nq;i++)
+                if (!(times[i+1]>times[i]) || !isfinite(times[i+1]) ||
+                    !isfinite(rates[i]) || rates[i]<0)
+                    throw SettingsException("Invalid cooling interval %zu.",i);
+            eqn->AddTerm(new CoreCooling(grid,pc,times,rates,nq));
+        } else eqn->AddTerm(new CoreCooling(grid,cooling,pc,duration));
     }
     // Determine whether electric field acceleration should be
     // modelled with an advection or a diffusion term

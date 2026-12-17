@@ -68,6 +68,9 @@ class CollisionHandler:
         # 0 uses the standard reference, 1 the prescribed tangent, 2 frozen coefficients.
         self.bk_prescribed_reference = 0
         self.p_core = 0.0
+        self.cooling_times = np.array([])
+        self.cooling_rates = np.array([])
+        self.bk_thermal_log = False
         self.cooling_rate = 0.0
         self.cooling_cutoff = 1.0
         self.cooling_duration = 0.0
@@ -88,6 +91,14 @@ class CollisionHandler:
         self.kinetic_losses = model
         self.loss_table = str(table)
 
+    def setCoolingSchedule(self, times, rates):
+        """Piecewise constant drag. N rates in 1/s between N+1 time edges in s.
+        Outside the intervals the drag is zero. Times are local to this run.
+        """
+        self.cooling_times = np.asarray(times, dtype=float)
+        self.cooling_rates = np.asarray(rates, dtype=float)
+        self.cooling_rate = self.cooling_duration = 0.
+
     def setLossThermalLog(self, enabled=True):
         """Use DREAM's thermal Coulomb log for full BK, ion deflection and recoil."""
         self.loss_thermal_log = bool(enabled)
@@ -101,6 +112,9 @@ class CollisionHandler:
         Load settings from dictionary.
         """
         self.loss_table = ''
+        self.bk_thermal_log = bool(np.asarray(data.get('bk_thermal_log', False)).item())
+        self.cooling_times = np.asarray(data.get('cooling_times', []), dtype=float)
+        self.cooling_rates = np.asarray(data.get('cooling_rates', []), dtype=float)
         if 'loss_table' in data:
             value = np.asarray(data['loss_table']).item()
             self.loss_table = value.decode() if isinstance(value, bytes) else str(value)
@@ -152,6 +166,9 @@ class CollisionHandler:
             'bk_reference_bulk': self.bk_reference_bulk,
             'bk_fitted_flux': self.bk_fitted_flux,
             'p_core': self.p_core,
+            **({'bk_thermal_log': True} if self.bk_thermal_log else {}),
+            **({'cooling_times': self.cooling_times, 'cooling_rates': self.cooling_rates}
+               if self.cooling_times.size else {}),
             'cooling_rate': self.cooling_rate,
             'cooling_cutoff': self.cooling_cutoff,
             'cooling_duration': self.cooling_duration,
@@ -168,6 +185,17 @@ class CollisionHandler:
     
     def verifySettings(self):
         """Validate the kinetic collision, core reconstruction and pulse settings."""
+        if self.bk_thermal_log and (self.kinetic_ee != KINETIC_EE_BK or not self.bk_ions
+                or self.kinetic_losses or self.kinetic_log or self.lnlambda != LNLAMBDA_THERMAL
+                or self.collfreq_mode != COLLFREQ_MODE_FULL):
+            raise ValueError('bk_thermal_log requires full BK with ions, thermal log and no atomic losses or fixed kinetic log')
+        t, q = self.cooling_times, self.cooling_rates
+        if t.size or q.size:
+            if (t.ndim != 1 or q.ndim != 1 or not q.size or t.size != q.size+1 or t[0]<0
+                    or not np.all(np.isfinite(t)) or not np.all(np.isfinite(q))
+                    or np.any(np.diff(t)<=0) or np.any(q<0) or self.cooling_rate
+                    or self.cooling_duration or self.kinetic_losses):
+                raise ValueError('Cooling schedule needs increasing time edges and nonnegative rates without scalar pulse or kinetic losses')
         if self.loss_thermal_log and (not self.kinetic_losses or self.kinetic_ee != KINETIC_EE_BK):
             raise ValueError('The common thermal loss logarithm requires full kinetic BK losses')
         if self.loss_bath_recoil and (not self.kinetic_losses or not self.loss_fitted_recoil

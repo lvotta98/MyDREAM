@@ -34,7 +34,14 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
       followBulk(s->GetBool("collisions/bk_reference_bulk")),
       atomicPower(eq->losses || s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
       kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC),
-      thermalLog(s->GetBool("collisions/loss_thermal_log")) {
+      thermalLog(s->GetBool("collisions/loss_thermal_log") || s->GetBool("collisions/bk_thermal_log")) {
+    if (s->GetBool("collisions/bk_thermal_log") && (!ions || eq->losses ||
+        s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK ||
+        s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
+        s->GetInteger("collisions/lnlambda")!=OptionConstants::COLLQTY_LNLAMBDA_THERMAL ||
+        s->GetReal("collisions/kinetic_log")!=0 ||
+        s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED))
+        throw SettingsException("Thermal BK logarithm requires prescribed temperature, FULL BK with ions, thermal log and no kinetic losses.");
     prescribedReference=s->GetInteger("collisions/bk_prescribed_reference");
     if (prescribedReference && (prescribedReference<1 || prescribedReference>2 || followBulk || !fittedFlux ||
         s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED ||

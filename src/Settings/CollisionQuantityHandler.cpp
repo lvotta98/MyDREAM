@@ -37,6 +37,9 @@ void SimulationGenerator::DefineOptions_CollisionQuantityHandler(
     s->DefineSetting(MODNAME "/bk_prescribed_reference", "Prescribed Maxwellian on a cylinder: 0 off, 1 two-term tangent, 2 frozen coefficients", (int_t)0);
     s->DefineSetting(MODNAME "/bk_reference_T", "BK reference temperature (eV)", (real_t)1000.0);
     s->DefineSetting(MODNAME "/p_core", "Warm-core interface (m_e c), zero disables", (real_t)0.0);
+    s->DefineSetting(MODNAME "/bk_thermal_log", "Use the common thermal logarithm for BK with prescribed temperature", false);
+    s->DefineSetting(MODNAME "/cooling_times", "Local time edges of cooling intervals (s)", 0, (real_t*)nullptr);
+    s->DefineSetting(MODNAME "/cooling_rates", "Cooling frequencies per interval (s^-1)", 0, (real_t*)nullptr);
     s->DefineSetting(MODNAME "/cooling_rate", "Low momentum cooling rate (s^-1)", (real_t)0.0);
     s->DefineSetting(MODNAME "/cooling_cutoff", "Outer cutoff for cooling drag (m_e c)", (real_t)1.0);
     s->DefineSetting(MODNAME "/cooling_duration", "End time of cooling pulse (s)", (real_t)0.0);
