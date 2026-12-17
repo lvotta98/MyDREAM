@@ -9,6 +9,8 @@ namespace DREAM {
     class CoreCooling : public FVM::EquationTerm {
         double frequency, cutoff, duration, active=0;
         std::vector<real_t> times, rates;
+        bool feedback=false;
+        len_t idRate=0;
         template<class Insert> void Elements(double rate, Insert insert) const {
             len_t offset=0;
             for (len_t ir=0;ir<grid->GetNr();ir++) {
@@ -35,11 +37,17 @@ namespace DREAM {
             times.assign(edges, edges+n+1);
             rates.assign(nu, nu+n);
         }
+        void UseFeedback(FVM::UnknownQuantityHandler *u, len_t id) {
+            feedback=true;
+            idRate=id;
+            AddUnknownForJacobian(u,id);
+        }
         // Average over the actual backward Euler step, including steps
         // straddling several intervals. No history is kept across retries.
-        void Rebuild(real_t t,real_t dt,FVM::UnknownQuantityHandler*) override {
+        void Rebuild(real_t t,real_t dt,FVM::UnknownQuantityHandler *u) override {
             active=0;
             if (dt<=0) return;
+            if (feedback) { active=u->GetUnknownData(idRate)[0]; return; }
             if (rates.empty()) {
                 active=frequency*std::clamp((duration-(t-dt))/dt,0.,1.);
                 return;
@@ -52,7 +60,11 @@ namespace DREAM {
         void SetMatrixElements(FVM::Matrix *m,real_t*) override {
             Elements(active,[&](int i,int j,double w){m->SetElement(i,j,w);});
         }
-        bool SetJacobianBlock(len_t id,len_t col,FVM::Matrix *m,const real_t*) override {
+        bool SetJacobianBlock(len_t id,len_t col,FVM::Matrix *m,const real_t *f) override {
+            if (feedback && col==idRate) {
+                Elements(1.,[&](int i,int j,double w){m->SetElement(i,0,w*f[j]);});
+                return true;
+            }
             if (id!=col) return false;
             SetMatrixElements(m,nullptr);
             return true;

@@ -9,6 +9,8 @@
 #include "DREAM/Equations/Kinetic/BCIsotropicSourcePXi.hpp"
 #include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
 #include "DREAM/Equations/Kinetic/CoreCooling.hpp"
+#include "DREAM/Equations/Kinetic/CoreCoolingFeedback.hpp"
+#include "FVM/Equation/IdentityTerm.hpp"
 #include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/Equations/Kinetic/ElectricFieldTerm.hpp"
 #include "DREAM/Equations/Kinetic/ElectricFieldDiffusionTerm.hpp"
@@ -139,15 +141,34 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     len_t nt=0,nq=0;
     const auto *times=s->GetRealArray("collisions/cooling_times",1,&nt);
     const auto *rates=s->GetRealArray("collisions/cooling_rates",1,&nq);
-    if ((cooling>0 || nt || nq) && grid==eqsys->GetHotTailGrid()) {
+    const double gain=s->GetReal("collisions/cooling_gain");
+    if ((cooling>0 || nt || nq || gain) && grid==eqsys->GetHotTailGrid()) {
         double pc=s->GetReal("collisions/cooling_cutoff"),duration=s->GetReal("collisions/cooling_duration");
         if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || pc<=0 ||
-            (!nq && duration<=0))
+            (!gain && !nq && duration<=0))
             throw SettingsException("The kinetic cooling pulse requires a positive duration and a cutoff inside the hot p,xi grid.");
         for (len_t ir=0;ir<grid->GetNr();ir++)
             if (pc>grid->GetMomentumGrid(ir)->GetP1_f(grid->GetNp1(ir)))
                 throw SettingsException("Cooling cutoff exceeds the hot momentum domain at radius %zu.",ir);
-        if (nt || nq) {
+        if (gain) {
+            if (nt || nq || cooling!=0 || duration!=0 || eqsys->losses || !(pc>.2))
+                throw SettingsException("Feedback requires cutoff >0.2 and no other cooling.");
+            auto *fg=eqsys->GetFluidGrid();
+            len_t id=eqsys->GetUnknownID("cooling_nu");
+            auto *drag=new CoreCooling(grid,0,pc,0);
+            drag->UseFeedback(eqsys->GetUnknownHandler(),id);
+            eqn->AddTerm(drag);
+            auto *moment=new FVM::Operator(fg);
+            eqsys->coolingFeedback=new CoreCoolingFeedback(fg,grid,id_f,
+                eqsys->GetUnknownID(OptionConstants::UQTY_T_COLD),
+                eqsys->GetUnknownID(OptionConstants::UQTY_N_TOT),gain);
+            moment->AddTerm(eqsys->coolingFeedback);
+            eqsys->SetOperator(id,id_f,moment,"Positive core energy excess times feedback gain");
+            auto *diag=new FVM::Operator(fg);
+            diag->AddTerm(new FVM::IdentityTerm(fg,-1.));
+            eqsys->SetOperator(id,id,diag);
+            eqsys->SetInitialValue(id,nullptr);
+        } else if (nt || nq) {
             if (!nq || nt!=nq+1 || cooling!=0 || duration!=0 || eqsys->losses ||
                 !(times[0]>=0) || !isfinite(pc))
                 throw SettingsException("Invalid cooling schedule or conflicting scalar pulse or kinetic losses.");

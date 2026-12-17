@@ -45,6 +45,7 @@ class EquationSystem:
         'psi_trans':    ScalarQuantity,
         'psi_wall':     ScalarQuantity,
         'S_particle':   FluidQuantity,
+        'cooling_nu':   FluidQuantity,
         'tau_coll':     FluidQuantity,
         'T_cold':       Temperature,
         'V_loop_trans': ScalarQuantity,

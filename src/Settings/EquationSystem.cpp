@@ -360,6 +360,16 @@ void SimulationGenerator::ConstructUnknowns(
         DEFU_HOT(F_HOT);
     }
 
+    const double gain=s->GetReal("collisions/cooling_gain");
+    if (gain!=0) {
+        if (!(gain>0) || !std::isfinite(gain) || !hottailGrid || hottailGrid->GetNr()!=1 ||
+            s->GetInteger("radialgrid/type")!=OptionConstants::RADIALGRID_TYPE_CYLINDRICAL ||
+            s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR ||
+            s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED)
+            throw SettingsException("Core feedback requires a positive gain, a one-cell kinetic cylinder, prescribed temperature and nonlinear solver.");
+        eqsys->SetUnknown("cooling_nu","Compact drag frequency (s^-1)",fluidGrid);
+    }
+
     // Runaway quantities
     if (runawayGrid != nullptr) {
         DEFU_RE(F_RE);

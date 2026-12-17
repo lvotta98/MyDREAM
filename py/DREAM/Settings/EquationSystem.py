@@ -21,7 +21,7 @@ from .Equations.EquationException import EquationException
 # used across the interface to validate names of unknowns.
 UNKNOWNS = [
     'E_field', 'f_hot', 'f_re', 'n_i', 'I_p', 'I_wall',
-    'j_bs', 'j_hot', 'j_ohm', 'j_re', 'j_tot', 'n_cold', 'n_hot',
+    'cooling_nu', 'j_bs', 'j_hot', 'j_ohm', 'j_re', 'j_tot', 'n_cold', 'n_hot',
     'n_re', 'n_tot', 'N_i', 'psi_p', 'psi_wall', 'psi_edge',
     'tau_coll','T_cold', 'V_loop_w', 'W_cold', 'W_i'
 ]

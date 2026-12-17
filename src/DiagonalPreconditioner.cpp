@@ -178,6 +178,8 @@ void DiagonalPreconditioner::SetDefaultScalings() {
             uqn_scales[id] = eqn_scales[id] = FLUX_SCALE;
         } else if (name == OptionConstants::UQTY_S_PARTICLE) {
             uqn_scales[id] = eqn_scales[id] = 1e-10*DENSITY_SCALE;
+        } else if (name == "cooling_nu") {
+            uqn_scales[id] = eqn_scales[id] = 1e4;
         } else if (name == OptionConstants::UQTY_TAU_COLL) {
             uqn_scales[id] = eqn_scales[id] = 1e-3;
         } else if (name == OptionConstants::UQTY_T_COLD) {

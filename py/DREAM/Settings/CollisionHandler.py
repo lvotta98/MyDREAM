@@ -68,6 +68,7 @@ class CollisionHandler:
         # 0 uses the standard reference, 1 the prescribed tangent, 2 frozen coefficients.
         self.bk_prescribed_reference = 0
         self.p_core = 0.0
+        self.cooling_gain = 0.0
         self.cooling_times = np.array([])
         self.cooling_rates = np.array([])
         self.bk_thermal_log = False
@@ -91,6 +92,15 @@ class CollisionHandler:
         self.kinetic_losses = model
         self.loss_table = str(table)
 
+    def setCoolingFeedback(self, gain):
+        """Control compact drag using the p < 0.2 energy moment.
+
+        The nonnegative gain is in 1/s. Zero disables feedback. This
+        option needs prescribed T_cold, a one-cell kinetic cylinder
+        and a nonlinear solver. It cannot be combined with a pulse.
+        """
+        self.cooling_gain = float(gain)
+
     def setCoolingSchedule(self, times, rates):
         """Piecewise constant drag. N rates in 1/s between N+1 time edges in s.
         Outside the intervals the drag is zero. Times are local to this run.
@@ -113,6 +123,7 @@ class CollisionHandler:
         """
         self.loss_table = ''
         self.bk_thermal_log = bool(np.asarray(data.get('bk_thermal_log', False)).item())
+        self.cooling_gain = float(np.asarray(data.get('cooling_gain', 0.)).item())
         self.cooling_times = np.asarray(data.get('cooling_times', []), dtype=float)
         self.cooling_rates = np.asarray(data.get('cooling_rates', []), dtype=float)
         if 'loss_table' in data:
@@ -169,6 +180,7 @@ class CollisionHandler:
             **({'bk_thermal_log': True} if self.bk_thermal_log else {}),
             **({'cooling_times': self.cooling_times, 'cooling_rates': self.cooling_rates}
                if self.cooling_times.size else {}),
+            **({'cooling_gain': self.cooling_gain} if self.cooling_gain else {}),
             'cooling_rate': self.cooling_rate,
             'cooling_cutoff': self.cooling_cutoff,
             'cooling_duration': self.cooling_duration,
@@ -190,6 +202,10 @@ class CollisionHandler:
                 or self.collfreq_mode != COLLFREQ_MODE_FULL):
             raise ValueError('bk_thermal_log requires full BK with ions, thermal log and no atomic losses or fixed kinetic log')
         t, q = self.cooling_times, self.cooling_rates
+        if not np.isfinite(self.cooling_gain) or self.cooling_gain < 0 or (
+                self.cooling_gain and (t.size or q.size or self.cooling_rate or self.cooling_duration
+                                       or self.kinetic_losses or self.cooling_cutoff <= .2)):
+            raise ValueError('Core feedback needs a positive gain, cutoff above 0.2 and no scheduled, scalar or atomic losses')
         if t.size or q.size:
             if (t.ndim != 1 or q.ndim != 1 or not q.size or t.size != q.size+1 or t[0]<0
                     or not np.all(np.isfinite(t)) or not np.all(np.isfinite(q))
