@@ -93,7 +93,20 @@ class Case:
 
 def faces(a):
     assert a.cutoff>1.2
-    if a.grading in ('focused','tail'):
+    if a.grading in ('focused','tail','bands'):
+        def graded(l,h,n,lam):
+            f=l+(h-l)*np.expm1(lam*np.arange(1,n+1)/n)/np.expm1(lam)
+            f[-1]=h
+            return f
+        if a.grading=='bands':
+            # Separate-bath redistribution from the central neutral benchmark.
+            u,v,w,b,d,r,g,k={160:(20,28,8,45,27,17,7,8),
+                            192:(22,34,10,54,33,21,9,9),
+                            256:(28,46,13,72,44,29,12,12)}[a.mesh]
+            return np.r_[np.linspace(0,.01,u+1),np.geomspace(.01,.14,v+1)[1:],
+                np.linspace(.14,.2,w+1)[1:],np.linspace(.2,.4,b+1)[1:],
+                np.linspace(.4,.6,d+1)[1:],graded(.6,1,r,1.2),
+                np.linspace(1,1.2,g+1)[1:],graded(1.2,a.cutoff,k,2.5)]
         # The passage of the suprathermal population through 0.2--0.6
         # controls the energy in the steepest part of the quench.
         u,v,w,b,r,g,k={96:(12,24,4,32,15,4,5),128:(16,32,6,42,20,6,6),
@@ -104,10 +117,6 @@ def faces(a):
             # only the spacing in the region supplying particles at p=1.
             g,k={156:(24,16),176:(36,24),196:(48,32),216:(60,40)}[a.mesh]
             right=3.5
-        def graded(l,h,n,lam):
-            f=l+(h-l)*np.expm1(lam*np.arange(1,n+1)/n)/np.expm1(lam)
-            f[-1]=h
-            return f
         return np.r_[np.linspace(0,.01,u+1),np.geomspace(.01,.14,v+1)[1:],
             np.linspace(.14,.2,w+1)[1:],np.linspace(.2,.6,b+1)[1:],
             graded(.6,1,r,1.2),np.linspace(1,1.2,g+1)[1:],graded(1.2,a.cutoff,k,right)]
@@ -218,9 +227,11 @@ def settings(a):
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def prepare(name,a):
-    path=RUN/name
-    assert path.parent==RUN and name not in ('.','..')
+def prepare(name,a,root=None):
+    if root is None: root=RUN
+    path=root/name
+    if path.parent!=root or name in ('.','..'):
+        raise ValueError('Choose a single directory name')
     s=settings(a)
     path.mkdir(parents=True,exist_ok=False)
     s.save(str(path/'settings.h5'))

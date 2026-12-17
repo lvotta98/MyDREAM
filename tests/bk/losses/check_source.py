@@ -30,14 +30,18 @@ def check_rates(table):
     print('Significant thermal coefficients checked', count)
 
 
+def thermal_states():
+    ts = np.unique(np.r_[np.geomspace(.2001, 1e4, 71), .4553217213, .85732395125,
+                             1., 2., 3., 5., 10., 20., 50., 100., 1.e3])
+    ns = [1e18, 2e19, 1.e20, 3.21e20, 1.e21, 1.97e21, 2.e21]
+    return [(n, t) for n in ns for t in ts]
+
+
 def check():
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         temp = Path(work)
-        ts = np.unique(np.r_[np.geomspace(.2001, 1e4, 71), .4553217213, .85732395125,
-                             1., 2., 3., 5., 10., 20., 50., 100., 1.e3])
-        ns = [1e18, 2e19, 1.e20, 3.21e20, 1.e21, 1.97e21, 2.e21]
-        np.savetxt(temp/'grid', [(n,t) for n in ns for t in ts])
+        np.savetxt(temp/'grid', thermal_states())
         a = Case(mesh=128, grading='focused')
         cases = {'corrected': a, 'fine_ce': replace(a, mesh=192),
                  'transitions': replace(a, mode=4), 'alternative': replace(a, table='inverse.dat'),

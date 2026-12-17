@@ -6,10 +6,72 @@
 #include "DREAM/Constants.hpp"
 #include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 #include <fstream>
+#include <iostream>
 #include <iomanip>
 #include <numeric>
+#include <stdexcept>
 using namespace DREAM;
 using Array=std::vector<double>;
+
+// Reference for the W_i -> f_re direction in this test.
+// All faces touching f_re have right/Tstar >= 24 and a*mid/Tstar > 36.
+// The speed fraction is exactly one in the implemented approximation.
+// Differentiate the NET residual, without differencing two large sources.
+static void checkRecoil(IonHandler *ions, FVM::Grid *hot, FVM::Grid *receiver,
+        const Array &x, const Array &d, const std::vector<len_t> &offset,
+        const real_t *v, double T) {
+    const double e=Constants::ec;
+    auto energy=[](FVM::Grid *g,len_t i) {
+        const double p=g->GetMomentumGrid(0)->GetP1(i);
+        return Constants::mc2inEV*p*p/(1+std::hypot(1.,p));
+    };
+    std::vector<long double> exact(receiver->GetNCells(),0);
+    const auto nh=hot->GetMomentumGrid(0)->GetNp1();
+    const auto nr=receiver->GetMomentumGrid(0)->GetNp1();
+    const auto nx=receiver->GetMomentumGrid(0)->GetNp2();
+    auto volume=[&](FVM::Grid *g,len_t i) {
+        return g->GetVp(0,i,0)*g->GetMomentumGrid(0)->GetDp1(i)*2/g->GetVpVol(0);
+    };
+    const long double pi=acosl(-1.L), mc=Constants::mc2inEV;
+    const long double G=4*pi*Constants::r0*Constants::r0*Constants::c*15;
+    for (len_t z=0;z<ions->GetNZ();++z) {
+        long double n=0,n2=0;
+        for (len_t q=0;q<=ions->GetZ(z);++q) {
+            double count=x[offset[2]+ions->GetIndex(z,q)];
+            n+=count;
+            n2+=count*q*q;
+        }
+        const auto j=offset[3]+z;
+        const long double Ti=x[j]/(1.5L*e*n), mass=ions->GetIonSpeciesMass(z)/Constants::me;
+        for (len_t i=0;i<nr;++i) {
+            const long double hi=energy(receiver,i),lo=i?energy(receiver,i-1):energy(hot,nh-1);
+            const long double mid=(hi+lo)/2,gamma=1+mid/mc;
+            if (hi/T<24 || mass*mid/Ti*(1+mid/(2*mc))/(gamma*gamma)<=36)
+                throw std::runtime_error("Face outside analytic recoil regime");
+            const long double r=(hi-lo)/Ti, b=expl(-r);
+            const long double coeff=4*pi*G*n2/mass*gamma*gamma*r*b/((1-b)*(1-b))*d[j]/x[j];
+            for (len_t pitch=0;pitch<nx;pitch++) {
+                const auto k=pitch*nr+i;
+                const long double high=x[offset[1]+k],low=i?x[offset[1]+k-1]:x[offset[0]+pitch*nh+nh-1];
+                const auto derivative=coeff*(high-low);
+                exact[k]+=derivative/volume(receiver,i);
+                if (i) exact[k-1]-=derivative/volume(receiver,i-1);
+            }
+        }
+    }
+    long double norm=0, error=0;
+    for (len_t i=0; i<exact.size(); ++i) {
+        norm+=std::abs(exact[i]);
+        error+=std::abs(exact[i]-v[offset[1]+i]);
+    }
+    std::cout << "W_i -> f_re reference " << norm << ", absolute L1 " << error
+              << ", relative L1 " << error/norm << std::endl;
+    // At f8aca849 the 128-cell reference norm is only 1.45e-7.
+    // The absolute discrepancy reaches 1.95e-12 over the two mesh sizes.
+    const long double rtol = nh+nr==128 ? 2e-5L : 1e-7L;
+    if (!(norm>0 && error<1e-11L && error/norm<rtol))
+        throw std::runtime_error("Incorrect weak recoil response");
+}
 
 int main(int argc,char **argv){
     if (argc!=4) return 1;
@@ -26,7 +88,8 @@ int main(int argc,char **argv){
     auto length=[&](const std::string &name){return u->GetUnknown(id(name))->NumberOfElements();};
     auto grid=[&](const std::string &name){return u->GetUnknown(id(name))->GetGrid();};
     const bool full=s->GetInteger("collisions/kinetic_ee")==2;
-    const bool jac=std::string(argv[2])=="jac";
+    const bool recoil=std::string(argv[2])=="recoil";
+    const bool jac=recoil || std::string(argv[2])=="jac";
     std::ofstream out(argv[3]);
     out<<std::setprecision(16);
     const double e=Constants::ec;
@@ -143,6 +206,7 @@ int main(int argc,char **argv){
         if (!full) names.push_back("n_cold");
         out<<"T,perturb,block,eps,relative_l1,norm,error\n";
         for (double T:{.793,3.737,37.31,742.95}) {
+            if (recoil && T!=742.95) continue;
             initialize(3.21e20,T);
             std::vector<len_t> offset={0};
             Array x;
@@ -159,6 +223,7 @@ int main(int argc,char **argv){
             M.Assemble();
             for(auto part:{"all","n_i","W_i","T_cold","f","n_cold"}) {
                 if (full && std::string(part)=="n_cold") continue;
+                if (recoil && std::string(part)!="W_i") continue;
                 Array d(x.size());
                 for(len_t k=0;k<names.size();k++)
                     if (names[k]==part || std::string(part)=="all" || (k<2 && std::string(part)=="f"))
@@ -173,6 +238,9 @@ int main(int argc,char **argv){
                     return y;
                 };
                 auto *v=M.Multiply(x.size(),d.data());
+                if (recoil) {
+                    checkRecoil(ions,grid("f_hot"),grid("f_re"),x,d,offset,v,T);
+                }
                 for(double eps:{1e-3,1e-4,1e-5}) {
                     auto plus=perturb(eps),minus=perturb(-eps);
                     for(len_t k=0;k<names.size();k++) {

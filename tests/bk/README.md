@@ -142,3 +142,49 @@ equations, including the inactive hot-tail source and cooling branches.
 A core-only perturbation reaches the upper grid through evolving BK
 coefficients. The probe compares forward and centered differences there
 after startup interpolation has settled.
+
+## Neutral-injection regression
+
+[The benchmark](losses/benchmark.py) uses one zero-field cylinder, a
+fixed logarithm of 15 and the corrected table. Initial electrons are
+99% at 10 keV and 1% at 50 eV. Ionized D starts at 2 × 10¹⁹ m⁻³. Injected
+D, H and Ne start neutral at 1 eV with densities 5 × 10²⁰, 5 × 10²⁰ and
+2 × 10¹⁹ m⁻³. KINETIC (K) includes both electron components in the
+distribution. SUPERTHERMAL (S) uses resolved hot self-collisions and a
+separate thermal bath with matched recoil. Suffix 1 selects continuous
+drag and 4 selects finite jumps.
+
+```bash
+python3 -B tests/bk/losses/test_bath.py
+python3 -B tests/bk/losses/benchmark.py
+# Optional full 1 ms benchmark, one run at a time
+python3 -B tests/bk/losses/benchmark.py --long --models K1 K4 S1 S4 --out build/neutral
+```
+
+[The bath probe](losses/bath_source.cpp) checks charge and energy
+exchange in both S models. [The recoil check](losses/source.cpp)
+compares the upper-grid response to ion energy with an independently
+differentiated face flux. Differencing total source rates can lose
+accuracy in this weak direction.
+
+The default 2 ns runs exercise the initial ionization burst. Both
+durations use 192 cells and the tighter time controls. The benchmark
+checks physical balances and compares bulk observables with local
+`f8aca849` runs to 0.1% on the same grids. Optional `--out` retains
+fresh model directories. Use a new destination for a repeat.
+
+| Model | Mesh | First crossing of 20 eV at full duration |
+|---|---|---|
+| K1 | focused | 71.78 µs |
+| K4 | focused | 71.83 µs |
+| S1 | bands | 100.32 µs |
+| S4 | bands | 100.25 µs |
+
+For convergence, `benchmark(model, duration=1e-3, mesh=192, fine_time=True)`
+also accepts the 160-cell controls and a 256-cell S check. Use
+`fine_time=False` for the larger time limits. The original bulk
+criterion is 3%. K passed at 160/192. The redistributed S comparison
+at 192/256 reached 3.66% temperature and 3.70% electron energy spread.
+Review accepted these spreads only for this benchmark's bulk evolution.
+Late tail survival remains unqualified. The upper population here also
+changes through local births and capture.

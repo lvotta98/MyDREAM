@@ -57,7 +57,8 @@ class Controls(unittest.TestCase):
         self.assertFalse(classify(t[:-2],T[:-2],W[:-2])['quenched'])
 
     def test_grids(self):
-        for grading,counts in [('original',[48,96,144]),('focused',[96,128,160,192])]:
+        for grading,counts in [('original',[48,96,144]),('focused',[96,128,160,192]),
+                               ('bands',[160,192,256])]:
             for n in counts:
                 x=faces(Case(mesh=n,grading=grading))
                 self.assertEqual(len(x),n+1)
