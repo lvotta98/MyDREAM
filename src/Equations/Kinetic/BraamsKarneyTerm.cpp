@@ -35,6 +35,13 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
       atomicPower(eq->losses || s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
       kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC),
       thermalLog(s->GetBool("collisions/loss_thermal_log")) {
+    prescribedReference=s->GetInteger("collisions/bk_prescribed_reference");
+    if (prescribedReference && (prescribedReference<1 || prescribedReference>2 || followBulk || !fittedFlux ||
+        s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED ||
+        s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED ||
+        s->GetInteger("eqsys/n_cold/type")!=OptionConstants::UQTY_N_COLD_EQN_PRESCRIBED ||
+        hot->GetRadialGrid()->GetBmin(ir)!=hot->GetRadialGrid()->GetBmax(ir)))
+        throw SettingsException("Prescribed BK reference requires a cylindrical fitted tangent and prescribed n_cold and T_cold.");
     if (followBulk && (s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_KINETIC ||
                       s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED))
         throw SettingsException("A following BK tangent requires the kinetic bulk temperature and linearized BK.");
@@ -46,6 +53,8 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
             throw SettingsException("BK hot and runaway momentum grids must share their boundary.");
         pf.insert(pf.end(),upper.begin()+1,upper.end());
         rePitch=faces(runaway,ir,true);
+        if (prescribedReference && rePitch!=hotPitch)
+            throw SettingsException("Prescribed BK reference needs matching pitch faces.");
         edges.insert(edges.end(),rePitch.begin(),rePitch.end());
         appendVolumes(volume,runaway,ir);
     }
@@ -239,11 +248,29 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                 bulkReference.push_back(Constants::RelativisticMaxwellian(p,n,temperature));
         } else for (auto &v:bulkReference) v*=n;
     }
+    const double density=prescribedReference ? u->GetUnknownData(OptionConstants::UQTY_N_COLD)[ir] : 0.;
+    if (prescribedReference && (!(density>0) || !(temperature>0)))
+        throw SettingsException("Nonpositive prescribed BK reference.");
     for (auto &o:orbits) {
-        const double theta=(o.reference.empty() || followBulk) ? bulkTheta : referenceTemperature/Constants::mc2inEV;
+        const double theta=(o.reference.empty() || followBulk || prescribedReference) ? bulkTheta : referenceTemperature/Constants::mc2inEV;
         auto electronFlux=[&](const double *b,const double *ref=nullptr) {
             return fittedFlux ? o.kernel.FittedFlux(b,logLambda,theta,ref,ref?&o.referenceFlux:nullptr) : o.kernel.Flux(b,logLambda);
         };
+        if (prescribedReference && (temperature!=cachedTemperature || density!=cachedDensity)) {
+            // Use the physical density on this pair of native grids. The cylinder
+            // has one orbit and the hot and receiver pitch faces coincide in the pilot.
+            Vector shape;
+            for (double p:o.kernel.Momentum())
+                shape.push_back(std::exp(-p*p/((1+std::hypot(1.,p))*theta)));
+            double integral=0;
+            for (size_t k=0;k<o.samples.size();k++)
+                integral+=2*M_PI*volume[o.samples[k].cell]*shape[k%shape.size()];
+            for (size_t k=0;k<o.reference.size();k++)
+                o.reference[k]=density*shape[k%shape.size()]/integral;
+            o.referenceFlux=electronFlux(o.reference.data());
+            cachedTemperature=temperature;
+            cachedDensity=density;
+        }
         if (followBulk) {
             for (size_t j=0;j<o.kernel.Pitch().size();j++)
                 std::copy(bulkReference.begin(),bulkReference.end(),o.reference.begin()+j*bulkReference.size());
@@ -254,6 +281,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
         for (auto s:o.samples) b.push_back((1-s.fraction)*values[s.cell]+s.fraction*values[s.neighbour]);
         std::vector<BraamsKarney::Face> flux;
         if (o.reference.empty()) flux=electronFlux(b.data());
+        else if (prescribedReference==2) flux=o.referenceFlux;
         else {
             // Affine tangent Q(f,F0) + Q(F0,f-F0), including the
             // equilibrium discretization residual and both boundary integrals.

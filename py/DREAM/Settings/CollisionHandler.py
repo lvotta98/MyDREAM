@@ -65,6 +65,8 @@ class CollisionHandler:
         self.bk_reference_T = 1000.0
         self.bk_fitted_flux = False
         self.bk_reference_bulk = False
+        # 0 uses the standard reference, 1 the prescribed tangent, 2 frozen coefficients.
+        self.bk_prescribed_reference = 0
         self.p_core = 0.0
         self.cooling_rate = 0.0
         self.cooling_cutoff = 1.0
@@ -109,7 +111,7 @@ class CollisionHandler:
         for key in ('kinetic_log', 'bk_reference_n', 'bk_reference_T', 'p_core', 'cooling_rate', 'cooling_cutoff', 'cooling_duration'):
             if key in data:
                 setattr(self, key, float(np.asarray(data[key]).item()))
-        for key, cast in (('kinetic_ee', int), ('bk_modes', int), ('bk_orbits', int), ('bk_log', float), ('bk_ions', bool), ('bk_reference_bulk', bool), ('bk_fitted_flux', bool)):
+        for key, cast in (('kinetic_ee', int), ('bk_modes', int), ('bk_orbits', int), ('bk_prescribed_reference', int), ('bk_log', float), ('bk_ions', bool), ('bk_reference_bulk', bool), ('bk_fitted_flux', bool)):
             if key in data:
                 setattr(self, key, cast(np.asarray(data[key]).item()))
         if 'bremsstrahlung_mode' in data:
@@ -146,6 +148,7 @@ class CollisionHandler:
             'bk_modes': self.bk_modes,
             'bk_reference_n': self.bk_reference_n,
             'bk_reference_T': self.bk_reference_T,
+            'bk_prescribed_reference': self.bk_prescribed_reference,
             'bk_reference_bulk': self.bk_reference_bulk,
             'bk_fitted_flux': self.bk_fitted_flux,
             'p_core': self.p_core,
@@ -186,6 +189,9 @@ class CollisionHandler:
             raise ValueError("An active cooling pulse requires a positive duration")
         if self.kinetic_ee not in (KINETIC_EE_STOCK, KINETIC_EE_BK, KINETIC_EE_BK_LINEARIZED, KINETIC_EE_BK_HOT_SELF):
             raise ValueError("Unknown kinetic electron collision model")
+        if self.bk_prescribed_reference not in (0, 1, 2) or (self.bk_prescribed_reference and (
+                self.kinetic_ee != KINETIC_EE_BK_LINEARIZED or self.bk_reference_bulk or not self.bk_fitted_flux)):
+            raise ValueError("A prescribed BK reference requires fitted linearized BK without a following bulk")
         if self.p_core < 0 or self.cooling_rate < 0 or self.cooling_duration < 0 or self.cooling_cutoff <= 0:
             raise ValueError("Invalid core boundary or cooling parameters")
         if self.kinetic_ee == KINETIC_EE_BK_LINEARIZED and not all(

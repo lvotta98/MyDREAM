@@ -29,6 +29,8 @@ namespace DREAM {
         int split;
         double logLambda, referenceTemperature;
         bool fittedFlux, followBulk, atomicPower, kineticTemperature, thermalLog;
+        int prescribedReference;
+        double cachedDensity = -1, cachedTemperature = -1;
         Vector thermalWeight, particleEnergy, particlePressure;
         double MatchBulkTemperature(double pressure,Vector &shape) const;
         Vector volume, values, fieldResidual, hotTransfer, reTransfer;
