@@ -2,6 +2,7 @@
 # Solver settings object
 #################################
 
+from math import isfinite
 from .. DREAMException import DREAMException
 from .. helpers import scal
 from . ToleranceSettings import ToleranceSettings
@@ -46,6 +47,7 @@ class Solver:
         self.debug_rescaled = False
 
         self.kinetic_krylov = 0
+        self.kinetic_residual_tol = None
         self.anderson_depth = 0
         self.backupsolver = None
         self.tolerance = ToleranceSettings()
@@ -217,6 +219,7 @@ class Solver:
             self.saveconvergenceinfo = bool(scal(data['saveconvergenceinfo']))
 
         self.kinetic_krylov = int(scal(data.get('kinetic_krylov', 0)))
+        self.kinetic_residual_tol = float(scal(data['reltol'])) if 'reltol' in data else None
         self.anderson_depth = int(scal(data.get('anderson_depth', 0)))
         if 'savestatistics' in data:
             self.savestatistics = bool(scal(data['savestatistics']))
@@ -283,6 +286,12 @@ class Solver:
             data['savestatistics'] = self.savestatistics
             data['anderson_depth'] = self.anderson_depth
             data['kinetic_krylov'] = self.kinetic_krylov
+            # The native BK residual test is independent of the update
+            # tolerances in solver/tolerance.
+            if self.kinetic_residual_tol is not None:
+                if not isfinite(self.kinetic_residual_tol) or self.kinetic_residual_tol <= 0:
+                    raise DREAMException("Kinetic residual tolerance must be finite and positive.")
+                data['reltol'] = self.kinetic_residual_tol
 
         return data
 

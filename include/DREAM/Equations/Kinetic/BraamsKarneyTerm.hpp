@@ -28,7 +28,7 @@ namespace DREAM {
         len_t ir, hotOffset, reOffset;
         int split;
         double logLambda, referenceTemperature;
-        bool fittedFlux, followBulk, atomicPower, kineticTemperature;
+        bool fittedFlux, followBulk, atomicPower, kineticTemperature, thermalLog;
         Vector thermalWeight, particleEnergy, particlePressure;
         double MatchBulkTemperature(double pressure,Vector &shape) const;
         Vector volume, values, fieldResidual, hotTransfer, reTransfer;

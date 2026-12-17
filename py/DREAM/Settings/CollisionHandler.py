@@ -2,6 +2,12 @@
 from math import isfinite
 import numpy as np
 
+LOSSES_LEGACY = 0
+LOSSES_ADAS_MATCHED = 1
+LOSSES_MICROSCOPIC = 2
+LOSSES_MICROSCOPIC_DRAG = 3
+LOSSES_ADAS_MATCHED_JUMP = 4
+
 KINETIC_EE_STOCK = 1
 KINETIC_EE_BK = 2
 KINETIC_EE_BK_LINEARIZED = 3
@@ -45,6 +51,12 @@ class CollisionHandler:
         self.bremsstrahlung_mode = bremsstrahlung_mode
         self.collfreq_mode = collfreq_mode
         self.collfreq_type = collfreq_type
+        self.kinetic_losses = LOSSES_LEGACY
+        self.loss_thermal_log = False
+        self.loss_opaque = False
+        self.loss_fitted_recoil = True
+        self.loss_bath_recoil = False
+        self.loss_table = ''
         self.kinetic_ee = KINETIC_EE_STOCK
         self.kinetic_log = 0.
         self.bk_orbits = 16
@@ -64,10 +76,36 @@ class CollisionHandler:
         self.screened_diffusion = screened_diffusion
 
     
+    def setKineticLosses(self, model, table=''):
+        """Select H/D/Ne losses on a single cylindrical surface.
+
+        ADAS_MATCHED and ADAS_MATCHED_JUMP have identical rate functions.
+        The latter deposits a primary at the post-impact energy instead
+        of using the equivalent drag. The secondary spectrum is common.
+        """
+        self.kinetic_losses = model
+        self.loss_table = str(table)
+
+    def setLossThermalLog(self, enabled=True):
+        """Use DREAM's thermal Coulomb log for full BK, ion deflection and recoil."""
+        self.loss_thermal_log = bool(enabled)
+
+    def setLossOpacity(self, enabled=True):
+        """Use Lyman-opaque AMJUEL targets for all hydrogen isotopes."""
+        self.loss_opaque = bool(enabled)
+
     def fromdict(self, data):
         """
         Load settings from dictionary.
         """
+        self.loss_table = ''
+        if 'loss_table' in data:
+            value = np.asarray(data['loss_table']).item()
+            self.loss_table = value.decode() if isinstance(value, bytes) else str(value)
+        self.kinetic_losses = int(np.asarray(data.get('kinetic_losses', 0)).item())
+        for key, default in [('loss_thermal_log', False), ('loss_opaque', False),
+                             ('loss_fitted_recoil', True), ('loss_bath_recoil', False)]:
+            setattr(self, key, bool(np.asarray(data.get(key, default)).item()))
         for key in ('kinetic_log', 'bk_reference_n', 'bk_reference_T', 'p_core', 'cooling_rate', 'cooling_cutoff', 'cooling_duration'):
             if key in data:
                 setattr(self, key, float(np.asarray(data[key]).item()))
@@ -98,6 +136,12 @@ class CollisionHandler:
         return {
             'kinetic_ee': self.kinetic_ee,
             'kinetic_log': self.kinetic_log,
+            # The native HDF5 reader cannot load an empty path string.
+            **({'kinetic_losses': self.kinetic_losses, 'loss_table': self.loss_table,
+                'loss_thermal_log': self.loss_thermal_log, 'loss_opaque': self.loss_opaque,
+                'loss_fitted_recoil': self.loss_fitted_recoil}
+               if self.kinetic_losses else {}),
+            **({'loss_bath_recoil': True} if self.loss_bath_recoil else {}),
             'bk_orbits': self.bk_orbits,
             'bk_modes': self.bk_modes,
             'bk_reference_n': self.bk_reference_n,
@@ -121,6 +165,20 @@ class CollisionHandler:
     
     def verifySettings(self):
         """Validate the kinetic collision, core reconstruction and pulse settings."""
+        if self.loss_thermal_log and (not self.kinetic_losses or self.kinetic_ee != KINETIC_EE_BK):
+            raise ValueError('The common thermal loss logarithm requires full kinetic BK losses')
+        if self.loss_bath_recoil and (not self.kinetic_losses or not self.loss_fitted_recoil
+                or self.kinetic_ee not in (KINETIC_EE_STOCK, KINETIC_EE_BK_HOT_SELF)
+                or self.collfreq_mode != COLLFREQ_MODE_SUPERTHERMAL):
+            raise ValueError('Matched bath recoil requires disjoint SUPERTHERMAL losses and fitted recoil')
+        if self.loss_opaque and self.kinetic_losses not in (LOSSES_ADAS_MATCHED, LOSSES_ADAS_MATCHED_JUMP):
+            raise ValueError('Lyman opacity requires projected atomic losses')
+        if self.kinetic_losses not in (LOSSES_LEGACY, LOSSES_ADAS_MATCHED, LOSSES_MICROSCOPIC,
+                                       LOSSES_MICROSCOPIC_DRAG, LOSSES_ADAS_MATCHED_JUMP):
+            raise ValueError('Unrecognized kinetic loss model')
+        if self.kinetic_losses and (not self.loss_table or self.cooling_rate or self.p_core
+                or self.bremsstrahlung_mode != BREMSSTRAHLUNG_MODE_NEGLECT):
+            raise ValueError('Kinetic losses require a table and exclusive energy accounting')
         values = (self.kinetic_log, self.p_core, self.cooling_rate, self.cooling_cutoff, self.cooling_duration)
         if not all(isfinite(v) for v in values) or self.kinetic_log < 0:
             raise ValueError("Kinetic log and core/cooling parameters must be finite, with a nonnegative log")

@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 #include "DREAM/Equations/Fluid/IonSpeciesIdentityTerm.hpp"
 #include "DREAM/Equations/Fluid/IonSpeciesTransientTerm.hpp"
 #include "DREAM/Equations/Fluid/MaxwellianCollisionalEnergyTransferTerm.hpp"
@@ -31,7 +32,7 @@ void SimulationGenerator::ConstructEquation_T_i(EquationSystem *eqsys, Settings 
     enum OptionConstants::uqty_T_cold_eqn TcoldType = (enum OptionConstants::uqty_T_cold_eqn)s->GetInteger("eqsys/T_cold/type");
     if(TcoldType==OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED)
         ConstructEquation_T_i_trivial(eqsys, s);
-    else if (TcoldType == OptionConstants::UQTY_T_COLD_SELF_CONSISTENT)
+    else if (TcoldType == OptionConstants::UQTY_T_COLD_SELF_CONSISTENT || eqsys->losses)
         ConstructEquation_T_i_selfconsistent(eqsys, s, oqty_terms);
     else 
         throw SettingsException(
@@ -78,7 +79,9 @@ void SimulationGenerator::ConstructEquation_T_i_trivial(EquationSystem *eqsys, S
  */
 void SimulationGenerator::ConstructEquation_T_i_selfconsistent(EquationSystem *eqsys, Settings* s,  struct OtherQuantityHandler::eqn_terms *oqty_terms){
     const len_t id_Wi = eqsys->GetUnknownID(OptionConstants::UQTY_WI_ENER); 
-    const len_t id_Wcold = eqsys->GetUnknownID(OptionConstants::UQTY_W_COLD);
+    const bool kineticExchange = eqsys->losses && (eqsys->losses->usesBathRecoil() ||
+        eqsys->GetSettings()->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC);
+    const len_t id_Wcold = kineticExchange ? 0 : eqsys->GetUnknownID(OptionConstants::UQTY_W_COLD);
 
     FVM::Grid *fluidGrid = eqsys->GetFluidGrid();
     IonHandler *ionHandler = eqsys->GetIonHandler();
@@ -87,7 +90,8 @@ void SimulationGenerator::ConstructEquation_T_i_selfconsistent(EquationSystem *e
 
 
     FVM::Operator *Op_Wij = new FVM::Operator(fluidGrid);
-    FVM::Operator *Op_Wie = new FVM::Operator(fluidGrid);
+    FVM::Operator *Op_Wie = kineticExchange?nullptr:new FVM::Operator(fluidGrid);
+    if (eqsys->losses) Op_Wij->AddTerm(new KineticLossTerm(fluidGrid,*eqsys->losses,id_Wi));
 
     CoulombLogarithm *lnLambda = eqsys->GetREFluid()->GetLnLambda();
     NBIHandler *handler = eqsys->NBI_handler;
@@ -96,7 +100,7 @@ void SimulationGenerator::ConstructEquation_T_i_selfconsistent(EquationSystem *e
     oqty_terms->T_i_Qij.resize(nZ);
     for(len_t iz=0; iz<nZ; iz++)
         oqty_terms->T_i_Qij[iz].resize(nZ, nullptr);
-    oqty_terms->T_i_Qie.resize(nZ, nullptr);
+    if (!kineticExchange) oqty_terms->T_i_Qie.resize(nZ, nullptr);
 
 
     for(len_t iz=0; iz<nZ; iz++){
@@ -115,6 +119,7 @@ void SimulationGenerator::ConstructEquation_T_i_selfconsistent(EquationSystem *e
             Op_Wij->AddTerm(Qij);
             oqty_terms->T_i_Qij[iz][jz] = Qij;
         }
+        if (kineticExchange) continue;
         auto *Qie = new MaxwellianCollisionalEnergyTransferTerm(
                     fluidGrid,
                     iz, true,
@@ -139,5 +144,5 @@ void SimulationGenerator::ConstructEquation_T_i_selfconsistent(EquationSystem *e
     }
 
     eqsys->SetOperator(id_Wi, id_Wi, Op_Wij, "dW_i/dt = sum_j Q_ij + Q_ie");
-    eqsys->SetOperator(id_Wi, id_Wcold, Op_Wie);
+    if (!kineticExchange) eqsys->SetOperator(id_Wi, id_Wcold, Op_Wie);
 }

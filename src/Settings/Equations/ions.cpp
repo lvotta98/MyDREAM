@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 /**
  * Implementation of ion equations.
  */
@@ -263,6 +264,24 @@ void SimulationGenerator::ConstructEquation_Ions(
 
     IonHandler *ih = new IonHandler(fluidGrid->GetRadialGrid(), eqsys->GetUnknownHandler(), Z, nZ, ionNames, tritiumNames, hydrogenNames);
     eqsys->SetIonHandler(ih);
+    const int_t lossMode=s->GetInteger("collisions/kinetic_losses");
+    if (s->GetBool("collisions/loss_bath_recoil") && !lossMode)
+        throw SettingsException("Matched bath recoil requires the kinetic loss operator.");
+    const bool opaque=s->GetBool("collisions/loss_opaque");
+    if (opaque && lossMode!=1 && lossMode!=4)
+        throw SettingsException("Lyman opacity requires projected kinetic losses.");
+    if (s->GetBool("collisions/loss_thermal_log") && (!lossMode ||
+        s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK))
+        throw SettingsException("A common thermal logarithm requires full kinetic BK losses.");
+    if (lossMode) {
+        for (len_t iz=0;iz<nZ;iz++) {
+            const auto required=opaque && Z[iz]==1 ? OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE :
+                OptionConstants::OPACITY_MODE_TRANSPARENT;
+            if (types[iz]!=OptionConstants::ION_DATA_TYPE_DYNAMIC || opacity_mode[iz]!=required)
+                throw SettingsException("Kinetic losses require dynamic ions and consistent opacity settings.");
+        }
+        eqsys->losses=oqty_terms->losses=std::make_shared<KineticLosses>(eqsys,s,adas);
+    }
 
     // Initialize ion equations
     FVM::Operator *eqn = new FVM::Operator(fluidGrid);
@@ -290,6 +309,8 @@ void SimulationGenerator::ConstructEquation_Ions(
     bool includeFluidREIonization = (ionization_mode == OptionConstants::EQTERM_IONIZATION_MODE_FLUID_RE);
 
     const len_t id_ni = eqsys->GetUnknownID(OptionConstants::UQTY_ION_SPECIES);
+    if (eqsys->losses)
+        eqn->AddTerm(new KineticLossTerm(fluidGrid,*eqsys->losses,id_ni));
     // Construct dynamic equations
     len_t nDynamic = 0, nEquil = 0;
     for (len_t iZ = 0; iZ < nZ; iZ++) {
@@ -305,6 +326,7 @@ void SimulationGenerator::ConstructEquation_Ions(
                 [[fallthrough]];
             case OptionConstants::ION_DATA_EQUILIBRIUM:
                 nEquil++;
+                if (eqsys->losses) break;
                 if(ih->GetZ(iZ)==1 && opacity_mode[iZ]==OptionConstants::OPACITY_MODE_GROUND_STATE_OPAQUE){
 		            LyOpaqueDIonRateEquation *ire = new LyOpaqueDIonRateEquation(
 		                fluidGrid, ih, iZ, eqsys->GetUnknownHandler(),

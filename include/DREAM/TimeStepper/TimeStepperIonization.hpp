@@ -20,6 +20,7 @@ namespace DREAM {
 		real_t tscale0 = 0, dt=0, acceptedDt=0, retryDt=0;
         int_t maxRetries=0, retries=0;
         bool inTrial=false;
+        real_t quenchLimit=0, fastDt=0, initialEnergy=0, nextDt=0;
 		len_t id_n_cold;
 		len_t currentStep = 0;
 

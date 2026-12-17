@@ -110,6 +110,7 @@ set(dream_equations
     "${PROJECT_SOURCE_DIR}/src/Equations/FrozenCurrentTransport.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/AvalancheSourceRP.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/WarmCore.cpp"
+    "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/KineticLosses.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/BraamsKarney.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/BraamsKarneyTerm.cpp"
     "${PROJECT_SOURCE_DIR}/src/Equations/Kinetic/BCIsotropicSourcePXi.cpp"

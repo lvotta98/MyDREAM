@@ -33,6 +33,8 @@ void SimulationGenerator::DefineOptions_TimeStepper(Settings *s) {
 	s->DefineSetting(MODULENAME "/safetyfactor", "Safety factor to use when automatically determining the baseline timestep for the adaptive ionization time stepper.", (real_t)50);
     s->DefineSetting(MODULENAME "/tmax", "Maximum simulation time", (real_t)0.0);
 	s->DefineSetting(MODULENAME "/max_retries", "Allow failed ionization steps to be retried at half the timestep", (int_t)0);
+    s->DefineSetting(MODULENAME "/quench_limit", "Maximum kinetic quench fractional change, zero disables", (real_t)0);
+    s->DefineSetting(MODULENAME "/quench_dtfast", "Rapid cooling step cap [s]", (real_t)0);
     s->DefineSetting(MODULENAME "/alpha", "Scaling factor for the ionization time. If not zero, timesteps are updated as: dt = min(dtmax, alpha * t_ioniz)", (real_t)0.0);
     s->DefineSetting(MODULENAME "/type", "Time step generator type", (int_t)OptionConstants::TIMESTEPPER_TYPE_CONSTANT);
     s->DefineSetting(MODULENAME "/verbose", "If true, generates excessive output", (bool)false);

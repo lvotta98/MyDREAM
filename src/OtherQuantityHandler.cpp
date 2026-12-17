@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 /**
  * The 'OtherQuantityHandler' keeps track of the time evolution of various
  * quantities throughout the simulation. "Other" quantities are those which are
@@ -344,6 +345,41 @@ void OtherQuantityHandler::DefineQuantities() {
         );
     }
 
+    if (tracked_terms->losses) {
+        DEF_HT("hottail/nuSAtomic","Equivalent atomic primary slowing frequency [s^-1]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->stopping.data()););
+        if (this->runawayGrid)
+            DEF_RE("runaway/nuSAtomic","Equivalent atomic primary slowing frequency [s^-1]",
+                tracked_terms->losses->update(unknowns);
+                qd->Store(tracked_terms->losses->stopping.data()+hottailGrid->GetNCells()););
+        DEF_FL_MUL("fluid/kineticPower",KineticLosses::NPOWER,"Kinetic loss budget in W/m^3 with signed interface rate and relative thermal error",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->power.data()););
+        DEF_FL_MUL("fluid/linePower",tracked_terms->losses->linePower.size(),"Line photons by emitting parent [W/m^3]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->linePower.data()););
+        DEF_FL_MUL("fluid/continuumPower",tracked_terms->losses->continuumPower.size(),"PRB photons by emitting parent [W/m^3]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->continuumPower.data()););
+        if (tracked_terms->losses->usesBathRecoil()) {
+            DEF_FL_MUL("fluid/bathRecoilPower",tracked_terms->losses->bathRecoilPower.size(),"Thermal bath part of recoilPower [W/m^3]",
+                tracked_terms->losses->update(unknowns);
+                qd->Store(tracked_terms->losses->bathRecoilPower.data()););
+        }
+        DEF_FL_MUL("fluid/recoilPower",tracked_terms->losses->recoilPower.size(),"Ion heating by all electrons included in the recoil kernel [W/m^3]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->recoilPower.data()););
+        DEF_FL_MUL("fluid/thermalBudget",8,"PLT, SCD times I, ACD times I, PRB absolute thermal mismatch followed by targets [W/m^3]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->thermalBudget.data()););
+        DEF_FL_MUL("fluid/impactRates",tracked_terms->losses->ionRate.size(),"Ionizations by initial charge state [m^-3 s^-1]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->ionRate.data()););
+        DEF_FL_MUL("fluid/captureRates",tracked_terms->losses->recRate.size(),"Recombinations by initial charge state [m^-3 s^-1]",
+            tracked_terms->losses->update(unknowns);
+            qd->Store(tracked_terms->losses->recRate.data()););
+    }
     if (tracked_terms->bkTransfer) {
         DEF_FL_MUL("fluid/bkTransferHotPitch",n2_ht,"BK interface flux integrated over each hot pitch interval [m^-3 s^-1]",
             qd->Store(tracked_terms->bkTransfer->PitchTransfer(false).data()););
@@ -376,8 +412,12 @@ void OtherQuantityHandler::DefineQuantities() {
 			tracked_terms->f_re_f_hot_flux->AddToVectorElements(v, f_hot);
             if (tracked_terms->bkTransfer)
                 for (len_t ir=0;ir<fluidGrid->GetNr();ir++) v[ir]-=tracked_terms->bkTransfer->Transfer(ir);
+            if (tracked_terms->losses) {
+                tracked_terms->losses->update(unknowns);
+                v[0]-=tracked_terms->losses->power[KineticLosses::INTERFACE];
+            }
 
-			// Flip sign to get flux from f_hot -> f_re
+            // Flip sign to get flux from f_hot -> f_re
 			for (len_t ir = 0; ir < this->fluidGrid->GetNr(); ir++)
 				v[ir] = -v[ir];
 		);
@@ -581,10 +621,10 @@ void OtherQuantityHandler::DefineQuantities() {
     }
      // Ion collisional heating per species
     if (!this->tracked_terms->T_i_Qie.empty()) {
-        const len_t nZ = this->tracked_terms->ni_rates.size();
+        const len_t nZ = this->tracked_terms->T_i_Qie.size();
         DEF_FL_MUL("fluid/Ti_Qie", nZ,
             "Collisional heating power density for each ion species [J s^-1 m^-3]",
-            const len_t nZ = this->tracked_terms->ni_rates.size();
+            const len_t nZ = this->tracked_terms->T_i_Qie.size();
             const len_t nr = this->fluidGrid->GetNr();
             real_t *vec = qd->StoreEmpty();
             
@@ -907,6 +947,8 @@ void OtherQuantityHandler::DefineQuantities() {
     DEF_RE_F2("runaway/lnLambda_ei_f2", "Coulomb logarithm for e-i collisions (on p2 flux grid)", qd->Store(nr_re,   n1_re*(n2_re+1), this->cqtyRunaway->GetLnLambdaEI()->GetValue_f2()););
     DEF_RE("runaway/S_ava", "Rosenbluth-Putvinski avalanche source term",
         real_t *v = qd->StoreEmpty();
+        if (!this->unknown_equations->at(this->id_f_re)->HasOperatorAt(this->id_n_re))
+            return;
 
         FVM::Operator *avaPos = this->unknown_equations->at(this->id_f_re)->GetOperatorUnsafe(this->id_n_re);
         const real_t *nre = unknowns->GetUnknownData(id_n_re);
@@ -1103,6 +1145,11 @@ void OtherQuantityHandler::DefineQuantities() {
     const len_t nChargeStates = this->ions->GetNzs();
     DEF_FL_MUL("fluid/ni_posIonization", nChargeStates, "Positive ionization term in ion rate equation",
         real_t *v = qd->StoreEmpty();
+        if (auto loss=this->tracked_terms->losses) {
+            loss->update(unknowns);
+            for (len_t i=1;i<loss->ionRate.size();i++) v[i]=loss->ionRate[i-1];
+            return;
+        }
         len_t offset = 0;
         const len_t nr = this->fluidGrid->GetNr();
         for (len_t iz = 0; iz < this->tracked_terms->ni_rates.size(); iz++) {
@@ -1120,6 +1167,11 @@ void OtherQuantityHandler::DefineQuantities() {
     // Diagnostics for ion rate equations
     DEF_FL_MUL("fluid/ni_negIonization", nChargeStates, "Negative ionization term in ion rate equation",
         real_t *v = qd->StoreEmpty();
+        if (auto loss=this->tracked_terms->losses) {
+            loss->update(unknowns);
+            for (len_t i=0;i<loss->ionRate.size();i++) v[i]=-loss->ionRate[i];
+            return;
+        }
         len_t offset = 0;
         const len_t nr = this->fluidGrid->GetNr();
         for (len_t iz = 0; iz < this->tracked_terms->ni_rates.size(); iz++) {
@@ -1137,6 +1189,11 @@ void OtherQuantityHandler::DefineQuantities() {
     // Diagnostics for ion rate equations
     DEF_FL_MUL("fluid/ni_posRecombination", nChargeStates, "Positive recombination term in ion rate equation",
         real_t *v = qd->StoreEmpty();
+        if (auto loss=this->tracked_terms->losses) {
+            loss->update(unknowns);
+            for (len_t i=1;i<loss->recRate.size();i++) v[i-1]=loss->recRate[i];
+            return;
+        }
         len_t offset = 0;
         const len_t nr = this->fluidGrid->GetNr();
         for (len_t iz = 0; iz < this->tracked_terms->ni_rates.size(); iz++) {
@@ -1154,6 +1211,11 @@ void OtherQuantityHandler::DefineQuantities() {
     // Diagnostics for ion rate equations
     DEF_FL_MUL("fluid/ni_negRecombination", nChargeStates, "Negative recombination term in ion rate equation",
         real_t *v = qd->StoreEmpty();
+        if (auto loss=this->tracked_terms->losses) {
+            loss->update(unknowns);
+            for (len_t i=0;i<loss->recRate.size();i++) v[i]=-loss->recRate[i];
+            return;
+        }
         len_t offset = 0;
         const len_t nr = this->fluidGrid->GetNr();
         for (len_t iz = 0; iz < this->tracked_terms->ni_rates.size(); iz++) {

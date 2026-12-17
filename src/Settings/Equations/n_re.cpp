@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 /**
  * Definition of equations relating to n_re (the radial density
  * of runaway electrons).
@@ -101,6 +102,9 @@ void SimulationGenerator::ConstructEquation_n_re(
     Op_nRE->AddTerm(new FVM::TransientTerm(fluidGrid, id_n_re));
 
     std::string desc_sources = ""; 
+
+    if (eqsys->losses && runawayGrid)
+        Op_nRE->AddTerm(new KineticLossTerm(fluidGrid,*eqsys->losses,id_n_re));
 
     // Add flux from hot tail grid
     if (hottailGrid) {

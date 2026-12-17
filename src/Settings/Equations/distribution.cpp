@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 /**
  * General initialization of distribution functions.
  */
@@ -188,14 +189,15 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
 
     // ALWAYS PRESENT
     // Slowing down term
-    if (!bk) eqn->AddTerm(new SlowingDownTerm(
+    if (eqsys->losses) eqn->AddTerm(new KineticLossTerm(grid,*eqsys->losses,id_f));
+    else if (!bk) eqn->AddTerm(new SlowingDownTerm(
         grid, cqty, gridtype, 
         eqsys->GetUnknownHandler(),
         withFullIonJacobian
     ));
 
     // Energy diffusion
-    if (!bk) eqn->AddTerm(new EnergyDiffusionTerm(
+    if (!bk && !eqsys->losses) eqn->AddTerm(new EnergyDiffusionTerm(
         grid, cqty, gridtype,
         eqsys->GetUnknownHandler(),
         withFullIonJacobian

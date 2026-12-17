@@ -32,8 +32,9 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
       referenceTemperature(s->GetReal("collisions/bk_reference_T")),
       fittedFlux(s->GetBool("collisions/bk_fitted_flux")),
       followBulk(s->GetBool("collisions/bk_reference_bulk")),
-      atomicPower(s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
-      kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC) {
+      atomicPower(eq->losses || s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
+      kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC),
+      thermalLog(s->GetBool("collisions/loss_thermal_log")) {
     if (followBulk && (s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_KINETIC ||
                       s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED))
         throw SettingsException("A following BK tangent requires the kinetic bulk temperature and linearized BK.");
@@ -84,7 +85,9 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
         if (!runaway && s->GetInteger("collisions/kinetic_ee")==OptionConstants::KINETIC_EE_BK_HOT_SELF) {
             if (s->GetInteger("eqsys/f_hot/boundarycondition")!=FVM::BC::PXiExternalLoss::BC_F_0)
                 throw SettingsException("Single-grid suprathermal BK requires the absorbing BC_F_0 outer face.");
-            o.kernel.SetAbsorbingOuterFace();
+            // The fitted kinetic-loss closure uses a closed BK domain,
+            // also when both parts of the distribution share one grid.
+            if (!eq->losses || !fittedFlux) o.kernel.SetAbsorbingOuterFace();
         }
         if (fittedFlux) o.kernel.PrepareFittedFlux();
         norm+=weight;
@@ -206,6 +209,11 @@ double BKSurface::MatchBulkTemperature(double target,Vector &shape) const {
 }
 
 void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
+    if (thermalLog) {
+        logLambda=ions->GetLnLambdaEE()->evaluateLnLambdaT(ir);
+        if (!(logLambda>0 && std::isfinite(logLambda)))
+            throw FVM::FVMException("Invalid thermal Coulomb log on BK surface.");
+    }
     std::copy_n(u->GetUnknownData(hotId)+hotOffset,split,values.begin());
     if (runaway) std::copy_n(u->GetUnknownData(reId)+reOffset,volume.size()-split,values.begin()+split);
     for (auto &row:rows) row.clear();

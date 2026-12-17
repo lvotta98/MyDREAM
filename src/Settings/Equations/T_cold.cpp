@@ -1,3 +1,4 @@
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 /**
  * Definition of equations relating to the cold electron temperature.
  */
@@ -267,10 +268,15 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
     for (len_t i = 0; i < nitypes; i++)
         opacity_mode[i] = (enum OptionConstants::ion_opacity_mode)iopacity_modes[i];
 
-    oqty_terms->T_cold_radiation = new RadiatedPowerTerm(
-        fluidGrid,unknowns,ionHandler,adas,nist,amjuel,opacity_mode,withRecombinationRadiation
-    );
-    Op3->AddTerm(oqty_terms->T_cold_radiation);
+    if (eqsys->losses) {
+        delete [] opacity_mode;
+        Op3->AddTerm(new KineticLossTerm(fluidGrid,*eqsys->losses,id_T_cold));
+    } else {
+        oqty_terms->T_cold_radiation = new RadiatedPowerTerm(
+            fluidGrid,unknowns,ionHandler,adas,nist,amjuel,opacity_mode,withRecombinationRadiation
+        );
+        Op3->AddTerm(oqty_terms->T_cold_radiation);
+    }
 
 
     FVM::Operator *Op4 = new FVM::Operator(fluidGrid);
@@ -399,7 +405,7 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
      *       hot region. This should be corrected for at some point!
      */
     bool collfreqModeFull = ((enum OptionConstants::collqty_collfreq_mode)s->GetInteger("collisions/collfreq_mode") == OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL);
-    if( eqsys->HasHotTailGrid()&& !collfreqModeFull ){
+    if(!eqsys->losses && eqsys->HasHotTailGrid() && !collfreqModeFull){
         len_t id_f_hot = unknowns->GetUnknownID(OptionConstants::UQTY_F_HOT);
 
         FVM::MomentQuantity::pThresholdMode pMode =
@@ -423,7 +429,9 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
     }
     // If runaway grid and not FULL collfreqmode, add collisional
     // energy transfer from runaways to T_cold.
-    if( eqsys->HasRunawayGrid() ){
+    if (eqsys->losses) {
+        desc += " + reciprocal kinetic exchange";
+    } else if( eqsys->HasRunawayGrid() ){
         len_t id_f_re = unknowns->GetUnknownID(OptionConstants::UQTY_F_RE);
 
         oqty_terms->T_cold_fre_coll = new CollisionalEnergyTransferKineticTerm(
@@ -450,7 +458,8 @@ void SimulationGenerator::ConstructEquation_T_cold_selfconsistent(
     // ADD COLLISIONAL ENERGY TRANSFER WITH ION SPECIES
     OptionConstants::uqty_T_i_eqn Ti_type =
         (OptionConstants::uqty_T_i_eqn)s->GetInteger("eqsys/n_i/typeTi");
-    if(Ti_type == OptionConstants::UQTY_T_I_INCLUDE) {
+    if(Ti_type == OptionConstants::UQTY_T_I_INCLUDE &&
+            !(eqsys->losses && eqsys->losses->usesBathRecoil())) {
         CoulombLogarithm *lnLambda = eqsys->GetREFluid()->GetLnLambda();
         const len_t nZ = ionHandler->GetNZ();
         const len_t id_Wi = eqsys->GetUnknownID(OptionConstants::UQTY_WI_ENER);

@@ -97,6 +97,7 @@ namespace DREAM {
 
     public:
         std::shared_ptr<BKAssembly> bkAssembly;
+        std::shared_ptr<KineticLosses> losses;
         std::shared_ptr<WarmCore> warmCore;
         EqsysInitializer *initializer=nullptr;
 

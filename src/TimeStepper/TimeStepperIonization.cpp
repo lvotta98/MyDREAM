@@ -6,6 +6,7 @@
 
 #include <iostream>
 #include "DREAM/EquationSystem.hpp"
+#include "DREAM/Equations/Kinetic/KineticLosses.hpp"
 #include "DREAM/IO.hpp"
 #include "DREAM/Settings/OptionConstants.hpp"
 #include "DREAM/TimeStepper/TimeStepperIonization.hpp"
@@ -29,6 +30,13 @@ TimeStepperIonization::TimeStepperIonization(
 {
 	if (tMax < dt0)
 		throw TimeStepperException("TimeStepperIonization: Maximum time must be greater than initial time step.");
+
+    quenchLimit=eqsys->GetSettings()->GetReal("timestep/quench_limit");
+    fastDt=eqsys->GetSettings()->GetReal("timestep/quench_dtfast");
+    if (quenchLimit!=0 && !(quenchLimit>0 && quenchLimit<1 && eqsys->losses &&
+        dt0>0 && dt0<=dtMax && fastDt>0 && fastDt<=dtMax && minSaveDt==0 && maxRetries>0))
+        throw TimeStepperException("Kinetic quench control requires kinetic losses, valid step caps, retries and every step saved.");
+    nextDt=dt0;
 
 	this->id_n_cold = u->GetUnknownID(OptionConstants::UQTY_N_COLD);
 	this->nr = u->GetUnknown(this->id_n_cold)->GetGrid()->GetNr();
@@ -86,6 +94,12 @@ real_t TimeStepperIonization::NextTime() {
     if (retryDt>0) {
         dt=retryDt;
         retryDt=0;
+        return currentTime+dt;
+    }
+    if (quenchLimit) {
+        dt=std::min(nextDt,tMax-currentTime);
+        if (currentTime+dt<=currentTime)
+            throw TimeStepperException("Kinetic quench timestep underflow.");
         return currentTime+dt;
     }
 	real_t timescale = GetIonizationTimeScale();
@@ -158,12 +172,8 @@ bool TimeStepperIonization::IsSaveStep() {
 		return false;
 }
 
-/**
- * Validate the most recently taken time step. Currently, we
- * don't do this in this time stepper, but in the future we
- * could implement a check to ensure that the ionization time
- * scale is always respected and re-run if it is not.
- */
+// Both solver failures and rejected converged trials return to the last
+// saved state. Do not retry an exception thrown after step acceptance.
 void TimeStepperIonization::HandleException(FVM::FVMException &ex) {
     if (!inTrial || retries>=maxRetries || currentTime+dt*.5==currentTime)
         TimeStepper::HandleException(ex);
@@ -178,6 +188,17 @@ void TimeStepperIonization::HandleException(FVM::FVMException &ex) {
 }
 
 void TimeStepperIonization::ValidateStep() {
+    if (quenchLimit) {
+        const auto d=eqsys->losses->quenchChanges(unknowns,dt,initialEnergy);
+        const real_t ratio=*std::max_element(d.begin(),d.end())/quenchLimit;
+        // A step is rapid when at least 20% of the budget would be
+        // consumed over fastDt. Determine this again on the trial state.
+        const bool rapid=ratio*fastDt>.2*dt;
+        if (!std::isfinite(ratio) || ratio>1 || (rapid && dt>fastDt*(1+1e-10)))
+            throw TimeStepperException("Quench limit exceeded (dn %.3g, dW %.3g, dT %.3g, charge %.3g, photons %.3g).",
+                d[0],d[1],d[2],d[3],d[4]/5);
+        nextDt=std::min(rapid?fastDt:dtMax,dt*std::min(1.5,.85/std::max(ratio,1.e-15)));
+    }
     inTrial=false;
     acceptedDt=dt;
     retries=0;

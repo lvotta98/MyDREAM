@@ -45,6 +45,7 @@ class TimeStepper:
         self.automaticstep = 1e-12
         self.safetyfactor = 50
         self.max_retries = 0
+        self.quench_limit = self.quench_dtfast = 0.0
         self.alpha = 0
 
 
@@ -168,9 +169,23 @@ class TimeStepper:
         self.safetyfactor = safetyfactor
         self.alpha = alpha
         self.max_retries = int(max_retries)
+        self.quench_limit = self.quench_dtfast = 0.0
 
         if tmax is not None:
             self.tmax = tmax
+
+
+    def setKineticQuench(self, tmax, dt0=1.e-9, dtmax=20.e-6, dtfast=5.e-6, limit=.05, max_retries=12):
+        """Limit changes of electron moments, charge fractions and emitted
+        energy on a single kinetic-loss surface. Save every accepted step."""
+        if (not all(np.isfinite(v) for v in (tmax,dt0,dtmax,dtfast,limit))
+                or not (0 < dt0 <= min(dtmax,tmax) and 0 < dtfast <= dtmax
+                        and 0 < limit < 1 and max_retries >= 1)):
+            raise DREAMException("Invalid kinetic quench step limits.")
+        self.setIonization(tmax=tmax, dt0=dt0, dtmax=dtmax, max_retries=max_retries)
+        self.setMinSaveTimestep(0.)
+        self.quench_limit = float(limit)
+        self.quench_dtfast = float(dtfast)
 
 
     def setVerbose(self, verbose=True):
@@ -200,6 +215,8 @@ class TimeStepper:
         if 'safetyfactor' in data: self.safetyfactor = float(scal(data['safetyfactor']))
         if 'tolerance' in data: self.tolerance.fromdict(data['tolerance'])
         if 'terminatefunc' in data: self.terminatefunc = data['terminatefunc']
+        self.quench_limit = float(scal(data['quench_limit'])) if 'quench_limit' in data else 0.
+        self.quench_dtfast = float(scal(data['quench_dtfast'])) if 'quench_dtfast' in data else 0.
         if 'max_retries' in data: self.max_retries = int(scal(data['max_retries']))
         if 'alpha' in data: self.alpha = float(scal(data['alpha']))
 
@@ -239,6 +256,9 @@ class TimeStepper:
             data['minsavedt'] = self.minsavedt
             data['alpha'] = self.alpha
             data['max_retries'] = self.max_retries
+            if self.quench_limit:
+                data['quench_limit'] = self.quench_limit
+                data['quench_dtfast'] = self.quench_dtfast
 
             if self.terminatefunc is not None:
                 data['terminatefunc'] = self.terminatefunc
@@ -286,6 +306,10 @@ class TimeStepper:
                 raise DREAMException("TimeStepper ionization: 'dtmax' must be set to a non-negative value.")
             elif self.minsavedt < 0:
                 raise DREAMException("TimeStepper ionization: 'minsavedt' must be non-negative.")
+            elif self.quench_limit and not (0 < self.quench_limit < 1 and
+                    0 < self.quench_dtfast <= self.dtmax and self.max_retries > 0
+                    and 0 < self.dt <= min(self.dtmax,self.tmax) and self.minsavedt == 0):
+                raise DREAMException("Invalid kinetic quench timestep settings.")
             elif not 0 <= self.alpha <= 1:
                 raise DREAMException("TimeStepper ionization: 'alpha' must be between 0 and 1.")
         else:

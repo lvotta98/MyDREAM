@@ -22,6 +22,12 @@ using namespace std;
 void SimulationGenerator::DefineOptions_CollisionQuantityHandler(
     Settings *s
 ) {
+    s->DefineSetting(MODNAME "/kinetic_losses", "0 legacy, 1 ADAS matched drag, 2 microscopic jumps, 3 microscopic drag, 4 ADAS matched jumps", (int_t)0);
+    s->DefineSetting(MODNAME "/loss_thermal_log", "Use thermal log for full BK, scattering and recoil", false);
+    s->DefineSetting(MODNAME "/loss_opaque", "Use Lyman-opaque hydrogen targets", false);
+    s->DefineSetting(MODNAME "/loss_fitted_recoil", "Use finite ion speed and fitted recoil work", true);
+    s->DefineSetting(MODNAME "/loss_bath_recoil", "Apply the common recoil kernel to the distinct thermal bath", false);
+    s->DefineSetting(MODNAME "/loss_table", "Kinetic energy kernel table", std::string(""));
     s->DefineSetting(MODNAME "/kinetic_ee", "Kinetic free-electron collision operator", (int_t)OptionConstants::KINETIC_EE_STOCK);
     s->DefineSetting(MODNAME "/kinetic_log", "Prescribed stock kinetic Coulomb logarithm, zero selects stock formula", (real_t)0);
     s->DefineSetting(MODNAME "/bk_orbits", "Number of poloidal quadrature points for BK", (int_t)16);
