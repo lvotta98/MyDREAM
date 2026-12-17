@@ -14,6 +14,12 @@ namespace DREAM {
         real_t t0 = 0;
         real_t tMax;
         len_t Nt;
+        // Right endpoints are stacked right child first. A successful left
+        // child is saved and becomes the next child's backward Euler history.
+        struct Interval { real_t end; unsigned depth; };
+        std::vector<Interval> pending;
+        real_t accepted = 0;
+        bool recovery = false;
 
         // Number of time steps to save to output...
         len_t nSaveSteps = 0, nextSaveStep_l = 0;
@@ -24,6 +30,8 @@ namespace DREAM {
         TimeStepperConstant(const real_t, const len_t, FVM::UnknownQuantityHandler*, EquationSystem*, const len_t nSaveSteps=0);
 
         void InitSaveSteps();
+        void EnableKineticRecovery() { recovery = true; }
+        virtual void HandleException(FVM::FVMException&) override;
 
         virtual real_t CurrentTime() const override;
         virtual bool IsFinished() override;

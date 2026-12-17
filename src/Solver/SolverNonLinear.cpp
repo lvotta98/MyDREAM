@@ -14,6 +14,7 @@
 #include "DREAM/Solver/SolverNonLinear.hpp"
 #include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
+#include "DREAM/Equations/Kinetic/CoreCoolingFeedback.hpp"
 #include "DREAM/QuitException.hpp"
 
 using namespace DREAM;
@@ -50,10 +51,10 @@ SolverNonLinear::SolverNonLinear(
  */
 SolverNonLinear::~SolverNonLinear() {
     if (profile)
-        std::fprintf(stderr, "SOLVER_PROFILE attempts=%zu iterations=%zu krylov=%zu "
-            "factorizations=%zu pattern_changes=%zu residuals=%zu kinetic_checks=%zu max_kinetic_ratio=%.12g\n",
-            attempts, iterations, krylovProducts, factorizations, patternChanges,
-            residuals, kineticChecks, maxAcceptedRatio);
+        std::fprintf(stderr, "SOLVER_PROFILE attempts=%zu rejected=%zu iterations=%zu krylov=%zu "
+            "factorizations=%zu pattern_changes=%zu chord_solves=%zu residuals=%zu kinetic_checks=%zu max_kinetic_ratio=%.12g\n",
+            attempts, rejected, iterations, krylovProducts, factorizations, patternChanges,
+            chordSolves, residuals, kineticChecks, maxAcceptedRatio);
 	Deallocate();
 
     delete this->timeKeeper;
@@ -180,6 +181,7 @@ void SolverNonLinear::initialize_internal(
  */
 bool SolverNonLinear::IsConverged(const real_t *x, const real_t *dx) {
 	if (this->GetIteration() >= this->MaxIter()){
+        if (recovery) throw KineticStepFailure("Iteration limit %zu.", size_t(maxiter));
 		throw SolverException(
 			"Non-linear solver reached the maximum number of allowed "
 			"iterations: " LEN_T_PRINTF_FMT ".",
@@ -244,6 +246,39 @@ void SolverNonLinear::ResetSolution() {
 	this->StoreSolution(this->x0);
 }
 
+int SolverNonLinear::KrylovDepth() const {
+    const int k = eqsys->GetSettings()->GetInteger("solver/kinetic_krylov");
+    return alternate ? (k ? 0 : 8) : k;
+}
+
+void SolverNonLinear::RecoverableSolve() {
+    for (int pass=0; pass<2; ++pass) {
+        alternate = pass != 0;
+        try {
+            // Prime the prescribed state before the collision handlers read
+            // it, and consume startup upwind before any TCDF Krylov product.
+            RebuildTerms(t, dt);
+            _InternalSolve();
+            return;
+        } catch (KineticStepFailure& failure) {
+            ++rejected;
+            DREAM::IO::PrintInfo("KINETIC_REJECT t=%.17g dt=%.17g method=%s reason=%s",
+                t, dt, KrylovDepth() ? "Krylov" : "Anderson", failure.what());
+            // Previous data still point to the last accepted step. No output,
+            // clock advance or transfer is recorded for a rejected trial.
+            for (auto *u : unknowns->GetUnknowns())
+                u->Store(u->GetDataPrevious());
+            ResetSolution();
+            // A failed numerical factorization may invalidate the PETSc PC.
+            // Start the alternate method with fresh factors and empty history.
+            auto *fresh = ConstructLinearSolver(matrix_size, linearSolver);
+            delete mainInverter;
+            inverter = mainInverter = fresh;
+            if (alternate) throw;
+        }
+    }
+}
+
 /**
  * Solve the equation system (advance the system in time
  * by one step).
@@ -266,7 +301,12 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
     this->timeKeeper->StartTimer(timerTot);
 
 	try {
-        this->_InternalSolve();
+        if (recovery) RecoverableSolve();
+        else this->_InternalSolve();
+    } catch (KineticStepFailure&) {
+        --nTimeStep;
+        timeKeeper->StopTimer(timerTot);
+        throw;
     } catch (DREAM::QuitException& ex) {
 		// Rethrow quit exception
 		throw ex;
@@ -302,6 +342,17 @@ bool SolverNonLinear::KineticResidualConverged() {
     ++kineticChecks;
     kineticRatio = 0;
     RebuildTerms(t,dt);
+    if (recovery) {
+        const auto id = unknowns->GetUnknownID("cooling_nu");
+        const real_t nu = unknowns->GetUnknownData(id)[0];
+        const real_t error = std::abs(nu - eqsys->coolingFeedback->ProjectedResponse());
+        const real_t limit = convChecker->GetAbsoluteTolerance(id) + reltol*std::abs(nu);
+        if (!(error <= limit)) {
+            if (iteration+3 >= maxiter)
+                DREAM::IO::PrintInfo("Cooling residual %.6e, tolerance %.6e", error, limit);
+            return false;
+        }
+    }
     for (auto name:{OptionConstants::UQTY_F_HOT,OptionConstants::UQTY_F_RE}) {
         if (!unknowns->HasUnknown(name)) continue;
         const auto id=unknowns->GetUnknownID(name);
@@ -319,7 +370,10 @@ bool SolverNonLinear::KineticResidualConverged() {
             real_t scale=0, error=0;
             len_t worst=offset;
             for (len_t i=offset;i<offset+cells;i++) {
-                if (!std::isfinite(residual[i])) throw SolverException("Nonfinite BK kinetic residual.");
+                if (!std::isfinite(residual[i])) {
+                    if (recovery) throw KineticStepFailure("Nonfinite kinetic residual.");
+                    throw SolverException("Nonfinite BK kinetic residual.");
+                }
                 scale=std::max(scale,std::max(std::abs(f[i]),std::abs(old[i])));
                 if (std::abs(residual[i])*dt>error) {error=std::abs(residual[i])*dt;worst=i;}
             }
@@ -345,7 +399,7 @@ bool SolverNonLinear::KineticResidualConverged() {
 
 void SolverNonLinear::_InternalSolve() {
     ++attempts;
-    const int_t depth=eqsys->GetSettings()->GetInteger("solver/anderson_depth");
+    const int_t depth=alternate ? (KrylovDepth() ? 0 : 5) : eqsys->GetSettings()->GetInteger("solver/anderson_depth");
     if (depth<0 || depth>12) throw SolverException("Anderson history must be between 0 and 12.");
     std::vector<size_t> ends;
     for (auto id:nontrivial_unknowns)
@@ -449,42 +503,60 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
     if (this->nTimeStep == 1 && this->iteration == 2)
         this->AllocateJacobianMatrix();
 
-	// Evaluate jacobian
-    this->timeKeeper->StartTimer(timerJacobian);
-	this->BuildJacobian(this->t, this->dt, this->jacobian);
-    this->timeKeeper->StopTimer(timerJacobian);
-
-    // Print/save debug info and apply preconditioner (if enabled)
-    if (this->debugrescaled) {
-        this->Precondition(this->jacobian, this->petsc_F);
-        this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
+    // Chord iteration reuses only the sparse preconditioner within this
+    // Anderson attempt. Every residual above uses the current potentials.
+    // Refresh after the initial prediction, then periodically. No factor
+    // crosses an attempt or a timestep boundary.
+    const bool reuse = chord > 1 && !KrylovDepth() && iteration > 2 && (iteration-2)%chord != 0;
+    if (reuse) {
+        ++chordSolves;
+        if (diag_prec) diag_prec->RescaleRHSVector(petsc_F);
+        timeKeeper->StartTimer(timerInvert);
+        const auto err = inverter->SolveFactored(petsc_F, petsc_dx);
+        timeKeeper->StopTimer(timerInvert);
+        if (err) throw KineticStepFailure("Chord factor application failed (%d).", int(err));
     } else {
-        this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
-        this->Precondition(this->jacobian, this->petsc_F);
+        // Evaluate jacobian
+        this->timeKeeper->StartTimer(timerJacobian);
+        this->BuildJacobian(this->t, this->dt, this->jacobian);
+        this->timeKeeper->StopTimer(timerJacobian);
+
+        // Print/save debug info and apply preconditioner (if enabled)
+        if (this->debugrescaled) {
+            this->Precondition(this->jacobian, this->petsc_F);
+            this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
+        } else {
+            this->SaveDebugInfoBefore(this->nTimeStep, this->iteration);
+            this->Precondition(this->jacobian, this->petsc_F);
+        }
+
+        // Solve J*dx = F
+        this->timeKeeper->StartTimer(timerInvert);
+        if (profile) {
+            PetscObjectState pattern;
+            MatGetNonzeroState(jacobian->mat(), &pattern);
+            if (!factorizations || pattern != lastPattern || (iteration == 2 && nTimeStep == 1))
+                ++patternChanges;
+            lastPattern = pattern;
+        }
+        ++factorizations;
+        inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
+
+        if (inverter->GetReturnCode() != 0) {
+            if (recovery) {
+                timeKeeper->StopTimer(timerInvert);
+                throw KineticStepFailure("MKL factorization failed (%d).", int(inverter->GetReturnCode()));
+            }
+            if (this->Verbose())
+                DREAM::IO::PrintInfo("Switching to backup inverter... " INT_T_PRINTF_FMT, inverter->GetReturnCode());
+
+            this->SwitchToBackupInverter();
+
+            return nullptr;
+        }
+
+        this->timeKeeper->StopTimer(timerInvert);
     }
-
-	// Solve J*dx = F
-    this->timeKeeper->StartTimer(timerInvert);
-    if (profile) {
-        PetscObjectState pattern;
-        MatGetNonzeroState(jacobian->mat(), &pattern);
-        if (!factorizations || pattern != lastPattern || (iteration == 2 && nTimeStep == 1))
-            ++patternChanges;
-        lastPattern = pattern;
-    }
-    ++factorizations;
-    inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
-
-    if (inverter->GetReturnCode() != 0) {
-        if (this->Verbose())
-            DREAM::IO::PrintInfo("Switching to backup inverter... " INT_T_PRINTF_FMT, inverter->GetReturnCode());
-
-        this->SwitchToBackupInverter();
-
-        return nullptr;
-    }
-
-    this->timeKeeper->StopTimer(timerInvert);
 
     // Undo preconditioner and save additional debug info (if requested)
     if (this->debugrescaled) {
@@ -501,7 +573,7 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
 		this->dx[i] = fvec[i];
 	VecRestoreArray(this->petsc_dx, &fvec);
 	
-	const int depth=eqsys->GetSettings()->GetInteger("solver/kinetic_krylov");
+	const int depth=KrylovDepth();
     if (depth>0 && dt>0 && requireKineticResidual) RefineKineticStep(depth);
     return this->dx;
 }

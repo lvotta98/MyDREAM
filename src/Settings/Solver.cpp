@@ -31,6 +31,8 @@ void SimulationGenerator::DefineOptions_Solver(Settings *s) {
     s->DefineSetting(MODULENAME "/linsolv", "Type of linear solver to use", (int_t)OptionConstants::LINEAR_SOLVER_LU);
     s->DefineSetting(MODULENAME "/kinetic_krylov", "Krylov dimension for implicit kinetic derivatives with the MKL factorization", (int_t)0);
     s->DefineSetting(MODULENAME "/anderson_depth", "Correction history for Anderson-accelerated nonlinear solves (zero disables)", (int_t)0);
+    s->DefineSetting(MODULENAME "/kinetic_recovery", "Alternate Anderson and Krylov and subdivide failed cooling steps", false);
+    s->DefineSetting(MODULENAME "/kinetic_chord", "Maximum uses per Anderson factorization during kinetic recovery", (int_t)1);
     s->DefineSetting(MODULENAME "/maxiter", "Maximum number of nonlinear iterations allowed", (int_t)100);
     s->DefineSetting(MODULENAME "/reltol", "Relative tolerance for nonlinear solver", (real_t)1e-6);
     s->DefineSetting(MODULENAME "/verbose", "If true, generates extra output during nonlinear solve", (bool)false);
@@ -64,6 +66,24 @@ void SimulationGenerator::DefineOptions_Solver(Settings *s) {
  */
 void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     enum OptionConstants::solver_type type = (enum OptionConstants::solver_type)s->GetInteger(MODULENAME "/type");
+    const auto chord = s->GetInteger("solver/kinetic_chord");
+    if (s->GetBool("solver/kinetic_recovery")) {
+        const auto model = s->GetInteger("collisions/kinetic_ee");
+        const auto a = s->GetInteger("solver/anderson_depth");
+        const auto k = s->GetInteger("solver/kinetic_krylov");
+        if (type != OptionConstants::SOLVER_TYPE_NONLINEAR ||
+            s->GetInteger("solver/linsolv") != OptionConstants::LINEAR_SOLVER_MKL ||
+            s->GetInteger("solver/backupsolver") != OptionConstants::LINEAR_SOLVER_NONE ||
+            s->GetInteger("timestep/type") != OptionConstants::TIMESTEPPER_TYPE_CONSTANT ||
+            s->GetInteger("collisions/collfreq_mode") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
+            (model != OptionConstants::KINETIC_EE_BK && model != OptionConstants::KINETIC_EE_STOCK) ||
+            !eqsys->coolingFeedback || !eqsys->HasRunawayGrid() ||
+            a < 0 || a > 12 || k < 0 || k > 24 || (a>0)==(k>0) ||
+            chord < 1 || chord > 12 || !std::isfinite(s->GetReal("solver/reltol")) ||
+            !(s->GetReal("solver/reltol") > 0))
+            throw SettingsException("Kinetic recovery requires two FULL grids with cooling feedback, MKL without backup, constant steps and one acceleration method.");
+    } else if (chord != 1)
+        throw SettingsException("Kinetic chord reuse requires kinetic recovery.");
 
     FVM::UnknownQuantityHandler *u = eqsys->GetUnknownHandler();
     vector<UnknownQuantityEquation*> *eqns = eqsys->GetEquations();
@@ -173,6 +193,8 @@ SolverNonLinear *SimulationGenerator::ConstructSolver_nonlinear(
     auto snl = new SolverNonLinear(u, eqns, eqsys, linsolv, backups, maxiter, reltol, verbose, checkRes, savestats);
     if (s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_STOCK || s->GetReal("collisions/p_core")>0)
         snl->RequireKineticResidual();
+    if (s->GetBool("solver/kinetic_recovery"))
+        snl->EnableKineticRecovery(s->GetInteger("solver/kinetic_chord"));
     snl->SetDebugMode(printdebug, savesolution, savejacobian, saveresidual, savenumjac, timestep, iteration, savesystem, rescaled);
 
     return snl;

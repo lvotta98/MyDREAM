@@ -4,6 +4,7 @@
 
 #include "DREAM/IO.hpp"
 #include "DREAM/TimeStepper/TimeStepperConstant.hpp"
+#include "DREAM/Solver/SolverNonLinear.hpp"
 
 
 using namespace DREAM;
@@ -33,6 +34,7 @@ TimeStepperConstant::TimeStepperConstant(
  * Returns the time of the most recently _completed_ time step.
  */
 real_t TimeStepperConstant::CurrentTime() const {
+    if (recovery) return accepted;
     if (this->tIndex == 0)
         return this->t0;
     else
@@ -58,7 +60,7 @@ void TimeStepperConstant::InitSaveSteps() {
  * Returns 'true' if the time stepper has reached the maximum time.
  */
 bool TimeStepperConstant::IsFinished() {
-    bool v = (this->tIndex>=this->Nt);
+    bool v = (this->tIndex>=this->Nt && pending.empty());
 #ifdef DREAM_IS_PYTHON_LIBRARY
     return (v || this->PythonIsTerminate());
 #else
@@ -91,6 +93,10 @@ real_t TimeStepperConstant::MaxTime() const {
  * Returns the time of the next step.
  */
 real_t TimeStepperConstant::NextTime() {
+    if (recovery) {
+        if (pending.empty()) pending.push_back({t0 + (++tIndex)*dt, 0});
+        return pending.back().end;
+    }
     this->tIndex++;
 
     // Update save step?
@@ -119,4 +125,24 @@ void TimeStepperConstant::PrintProgress() {
  * (no validation needed for the constant time stepper...)
  */
 void TimeStepperConstant::ValidateStep() {
+    if (recovery) {
+        accepted = pending.back().end;
+        pending.pop_back();
+    }
+}
+
+void TimeStepperConstant::HandleException(FVM::FVMException& ex) {
+    if (!recovery || !dynamic_cast<KineticStepFailure*>(&ex) || pending.empty()) {
+        TimeStepper::HandleException(ex);
+        return;
+    }
+    auto& interval = pending.back();
+    const real_t mid = accepted + (interval.end-accepted)/2;
+    if (interval.depth >= 3 || !(accepted < mid && mid < interval.end))
+        throw TimeStepperException("Kinetic recovery exhausted at t=%.17g, dt=%.17g, depth=%u. %s",
+            accepted, interval.end-accepted, interval.depth, ex.what());
+    ++interval.depth;
+    DREAM::IO::PrintInfo("KINETIC_SPLIT left=%.17g mid=%.17g right=%.17g depth=%u",
+        accepted, mid, interval.end, interval.depth);
+    pending.push_back({mid, interval.depth});
 }

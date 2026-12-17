@@ -14,6 +14,13 @@
 #include "FVM/UnknownQuantityHandler.hpp"
 
 namespace DREAM {
+    // Only failed nonlinear solves may ask the constant stepper to subdivide.
+    // Errors in physics setup, I/O and post-processing remain fatal.
+    class KineticStepFailure : public SolverException {
+    public:
+        using SolverException::SolverException;
+    };
+
 	class SolverNonLinear : public Solver {
 	private:
 		FVM::BlockMatrix *jacobian = nullptr;
@@ -31,12 +38,15 @@ namespace DREAM {
         len_t timerTot, timerRebuild, timerResidual, timerJacobian, timerInvert;
 
         bool requireKineticResidual = false;
-        bool profile = false;
-        size_t attempts = 0, iterations = 0, factorizations = 0,
-            krylovProducts = 0, residuals = 0, kineticChecks = 0,
+        bool recovery = false, alternate = false, profile = false;
+        int chord = 1;
+        size_t attempts = 0, rejected = 0, iterations = 0, factorizations = 0,
+            chordSolves = 0, krylovProducts = 0, residuals = 0, kineticChecks = 0,
             patternChanges = 0;
         PetscObjectState lastPattern = 0;
         real_t kineticRatio = 0, maxAcceptedRatio = 0;
+        void RecoverableSolve();
+        int KrylovDepth() const;
         bool KineticResidualConverged();
         void RefineKineticStep(int);
 		bool checkResidual = true;
@@ -84,6 +94,10 @@ namespace DREAM {
 		real_t RelTol() const { return this->reltol; }
 
         void RequireKineticResidual() { requireKineticResidual=true; }
+        void EnableKineticRecovery(int interval) {
+            recovery = requireKineticResidual = true;
+            chord = interval;
+        }
 		// Setters
 		void SetIteration(const len_t i) { this->iteration = i; }
 

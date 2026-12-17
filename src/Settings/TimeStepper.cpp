@@ -121,6 +121,14 @@ TimeStepperConstant *SimulationGenerator::ConstructTimeStepper_constant(
         );
 
     // Generate object
+    if (s->GetBool("solver/kinetic_recovery")) {
+        if (!ntset || nSaveSteps != 0 || !(tmax > 0))
+            throw SettingsException("Kinetic recovery requires constant nt and every step saved.");
+        s->MarkUsed(MODULENAME "/nt");
+        auto *ts = new TimeStepperConstant(tmax, (len_t)nt, u, eqsys);
+        ts->EnableKineticRecovery();
+        return ts;
+    }
     if (dtset) {
         s->MarkUsed(MODULENAME "/dt");
         return new TimeStepperConstant(tmax, dt, u, eqsys, nSaveSteps);

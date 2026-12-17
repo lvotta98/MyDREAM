@@ -49,6 +49,8 @@ class Solver:
         self.kinetic_krylov = 0
         self.kinetic_residual_tol = None
         self.anderson_depth = 0
+        self.kinetic_recovery = False
+        self.kinetic_chord = 1
         self.backupsolver = None
         self.tolerance = ToleranceSettings()
         self.preconditioner = Preconditioner()
@@ -221,6 +223,8 @@ class Solver:
         self.kinetic_krylov = int(scal(data.get('kinetic_krylov', 0)))
         self.kinetic_residual_tol = float(scal(data['reltol'])) if 'reltol' in data else None
         self.anderson_depth = int(scal(data.get('anderson_depth', 0)))
+        self.kinetic_recovery = bool(scal(data.get('kinetic_recovery', False)))
+        self.kinetic_chord = int(scal(data.get('kinetic_chord', 1)))
         if 'savestatistics' in data:
             self.savestatistics = bool(scal(data['savestatistics']))
 
@@ -286,6 +290,9 @@ class Solver:
             data['savestatistics'] = self.savestatistics
             data['anderson_depth'] = self.anderson_depth
             data['kinetic_krylov'] = self.kinetic_krylov
+            if self.kinetic_recovery:
+                data['kinetic_recovery'] = True
+                data['kinetic_chord'] = self.kinetic_chord
             # The native BK residual test is independent of the update
             # tolerances in solver/tolerance.
             if self.kinetic_residual_tol is not None:
@@ -300,6 +307,15 @@ class Solver:
         """
         Verifies that the settings of this object are consistent.
         """
+        if type(self.kinetic_recovery) is not bool or type(self.kinetic_chord) is not int or not 1 <= self.kinetic_chord <= 12:
+            raise DREAMException("Expected boolean kinetic_recovery and kinetic_chord between 1 and 12.")
+        if self.kinetic_chord != 1 and not self.kinetic_recovery:
+            raise DREAMException("Kinetic chord reuse requires kinetic recovery.")
+        if self.kinetic_recovery and (self.type != NONLINEAR or self.linsolv != LINEAR_SOLVER_MKL or
+                self.backupsolver not in (None, BACKUP_SOLVER_NONE) or
+                not 0 <= self.anderson_depth <= 12 or not 0 <= self.kinetic_krylov <= 24 or
+                bool(self.anderson_depth) == bool(self.kinetic_krylov)):
+            raise DREAMException("Kinetic recovery requires nonlinear MKL without backup and one acceleration method.")
         if self.type == LINEAR_IMPLICIT:
             self.verifyLinearSolverSettings()
 

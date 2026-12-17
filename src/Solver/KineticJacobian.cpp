@@ -133,7 +133,9 @@ void SolverNonLinear::RefineKineticStep(int depth) {
         used=0;
     }
     StoreSolution(x0);
-    RebuildTerms(t,dt);
+    // In the cooling solve the next operation is the correction followed
+    // by a full rebuild at the new iterate. Callbacks still see fresh terms.
+    if (!recovery || !callbacks_iterationFinished.empty()) RebuildTerms(t,dt);
     if (!used || std::abs(g[used])>.8*norm) return;
     Array coeff(used);
     for (int i=used-1;i>=0;i--) {

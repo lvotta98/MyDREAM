@@ -188,3 +188,8 @@ at 192/256 reached 3.66% temperature and 3.70% electron energy spread.
 Review accepted these spreads only for this benchmark's bulk evolution.
 Late tail survival remains unqualified. The upper population here also
 changes through local births and capture.
+
+## Automatic cooling recovery
+
+See [Solver settings, retries and profiling](recovery.md) for the opt-in
+two-grid policy, the compact recovery regression and the BK kernel controls.
