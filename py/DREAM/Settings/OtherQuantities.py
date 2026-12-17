@@ -13,7 +13,7 @@ class OtherQuantities:
         'all',
         'fluid',
         'fluid/conductivity',
-        'fluid/Eceff',
+        'fluid/Eceff', 'fluid/Ecfree',
         'fluid/GammaAva', 'fluid/gammaFhot', 'fluid/bkTransferHotPitch', 'fluid/bkTransferRunawayPitch',
         'fluid/linePower', 'fluid/continuumPower', 'fluid/recoilPower', 'fluid/bathRecoilPower', 'fluid/thermalBudget',
         'fluid/kineticPower', 'fluid/impactRates', 'fluid/captureRates',
