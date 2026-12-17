@@ -27,6 +27,9 @@ namespace DREAM {
         // selects the field-particle derivative acting on that Maxwellian.
         std::vector<Face> FittedFlux(const double *background, double coulombLog,
             double theta, const double *reference=nullptr, const std::vector<Face> *test=nullptr) const;
+        // Reuse caller-owned stencil storage across solver evaluations.
+        void FittedFluxInto(std::vector<Face>&,const double *background,double coulombLog,
+            double theta,const double *reference=nullptr,const std::vector<Face> *test=nullptr) const;
         void PrepareFittedFlux();
         const Vector& Volumes() const { return volume; }
         const Vector& MomentumFaces() const { return pf; }
@@ -36,8 +39,9 @@ namespace DREAM {
     private:
         bool absorbingOuter=false;
         Vector pf, xf, p, x, volume, project, pairKernel;
-        std::vector<Face> BuildFlux(const double*, double, double, const double*) const;
-        int np, nx, modes;
+        Vector fittedVelocity, fittedEnergyGap;
+        void BuildFlux(std::vector<Face>&,const double*, double, double, const double*) const;
+        int np, nx, modes, optimization;
         struct Mode {
             Potentials boundary;
             std::array<Vector,3> inverse;

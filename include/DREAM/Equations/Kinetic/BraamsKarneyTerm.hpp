@@ -34,11 +34,23 @@ namespace DREAM {
         Vector thermalWeight, particleEnergy, particlePressure;
         double MatchBulkTemperature(double pressure,Vector &shape) const;
         Vector volume, values, fieldResidual, hotTransfer, reTransfer;
+        Vector sourceWork;
+        std::vector<BraamsKarney::Face> fluxWork;
+        // The last full fitted operator is reusable on a single orbit only
+        // if the input populations and all external coefficients agree.
+        bool cacheValid=false;
+        double lastTemperature=0, lastLog=0;
+        struct IonRates {
+            bool boundDiffusion=false;
+            Vector slowing,scatter;
+        };
+        IonRates lastRates;
         double fieldTransfer=0;
         std::vector<Orbit> orbits;
         std::vector<std::map<int,double>> rows;
         std::map<int,double> boundary;
-        void AddIons(Orbit&,std::vector<BraamsKarney::Face>&,double);
+        IonRates EvaluateIonRates(const Orbit&) const;
+        void AddIons(Orbit&,std::vector<BraamsKarney::Face>&,double,const IonRates&);
     public:
         BKSurface(EquationSystem*,Settings*,len_t radius,len_t hotOffset,len_t reOffset);
         void Rebuild(FVM::UnknownQuantityHandler*);

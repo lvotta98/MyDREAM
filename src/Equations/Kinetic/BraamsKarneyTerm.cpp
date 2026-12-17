@@ -5,6 +5,7 @@
 #include "DREAM/Settings/Settings.hpp"
 #include "FVM/Equation/BoundaryConditions/PXiExternalLoss.hpp"
 #include <algorithm>
+#include <cstring>
 using namespace DREAM;
 
 namespace {
@@ -152,20 +153,31 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
     rows.resize(volume.size());
 }
 
-void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temperature) {
+BKSurface::IonRates BKSurface::EvaluateIonRates(const Orbit &o) const {
+    IonRates rates;
+    if (!ions) return rates;
+    BKProfile::Timer timer(BKProfile::Get().ionRates);
+    const auto &p=o.kernel.Momentum(), &pf=o.kernel.MomentumFaces();
+    const int np=p.size();
+    const auto *settings=ions->GetCollisionQuantitySettings();
+    rates.boundDiffusion=settings->collfreq_mode==OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL
+        && settings->screened_diffusion==OptionConstants::COLLQTY_SCREENED_DIFFUSION_MODE_MAXWELLIAN;
+    rates.slowing.resize(np);
+    rates.scatter.resize(np);
+    for (int i=0;i<np;i++) {
+        if (i && !atomicPower) rates.slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(ir,pf[i],logLambda);
+        rates.scatter[i]=ions->GetNuD()->evaluateIonAndBoundAtP(ir,p[i],logLambda);
+    }
+    return rates;
+}
+
+void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temperature,const IonRates &rates) {
     if (!ions) return;
     BKProfile::Timer timer(BKProfile::Get().ions);
     const auto &p=o.kernel.Momentum(), &x=o.kernel.Pitch();
     const int np=p.size();
-    const auto *settings=ions->GetCollisionQuantitySettings();
-    bool boundDiffusion=settings->collfreq_mode==OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL
-        && settings->screened_diffusion==OptionConstants::COLLQTY_SCREENED_DIFFUSION_MODE_MAXWELLIAN;
-    Vector slowing(np),scatter(np);
     const auto &pf=o.kernel.MomentumFaces(), &xf=o.kernel.PitchFaces();
-    for (int i=0;i<np;i++) {
-        if (i && !atomicPower) slowing[i]=ions->GetNuS()->evaluateIonAndBoundAtP(ir,pf[i],logLambda);
-        scatter[i]=ions->GetNuD()->evaluateIonAndBoundAtP(ir,p[i],logLambda);
-    }
+    const auto &[boundDiffusion,slowing,scatter]=rates;
     for (auto &face:f) {
         int i=face.right%np,j=face.right/np;
         bool radial=face.right-face.left==1;
@@ -228,15 +240,40 @@ double BKSurface::MatchBulkTemperature(double target,Vector &shape) const {
 
 void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
     BKProfile::Timer timer(BKProfile::Get().rebuild);
+    const bool reuse=BKProfile::OptimizationLevel()>=1 && fittedFlux;
     if (thermalLog) {
         logLambda=ions->GetLnLambdaEE()->evaluateLnLambdaT(ir);
         if (!(logLambda>0 && std::isfinite(logLambda)))
             throw FVM::FVMException("Invalid thermal Coulomb log on BK surface.");
     }
-    std::copy_n(u->GetUnknownData(hotId)+hotOffset,split,values.begin());
-    if (runaway) std::copy_n(u->GetUnknownData(reId)+reOffset,volume.size()-split,values.begin()+split);
-    for (auto &row:rows) row.clear();
-    boundary.clear();
+    const double temperature=u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir];
+    const auto *fh=u->GetUnknownData(hotId)+hotOffset;
+    const auto *fr=runaway ? u->GetUnknownData(reId)+reOffset : nullptr;
+    // All orbits share momentum faces. Evaluate the actual ion and bound
+    // rates even on a potential cache hit, including any screening changes.
+    auto rates=EvaluateIonRates(orbits.front());
+    const bool cache=reuse && BKProfile::OptimizationLevel()>=2 &&
+        orbits.size()==1 && orbits.front().reference.empty();
+    auto identical=[](const Vector& a,const Vector& b) {
+        return a.size()==b.size() && (a.empty() || !std::memcmp(a.data(),b.data(),a.size()*sizeof(double)));
+    };
+    const bool same=cache && cacheValid && temperature==lastTemperature && logLambda==lastLog &&
+        !std::memcmp(fh,values.data(),split*sizeof(double)) &&
+        (!fr || !std::memcmp(fr,values.data()+split,(volume.size()-split)*sizeof(double))) &&
+        rates.boundDiffusion==lastRates.boundDiffusion &&
+        identical(rates.slowing,lastRates.slowing) && identical(rates.scatter,lastRates.scatter);
+    cacheValid=false; // Also invalidate on a failed or rejected trial.
+    if (same) BKProfile::Get().hits++;
+    else {
+        std::copy_n(fh,split,values.begin());
+        if (fr) std::copy_n(fr,volume.size()-split,values.begin()+split);
+        for (auto &row:rows) {
+            // Fitted two-point faces have fixed connectivity on this surface.
+            if (reuse) for (auto &entry:row) entry.second=0.;
+            else row.clear();
+        }
+        boundary.clear();
+    }
     fieldResidual.assign(volume.size(),0);
     fieldTransfer=0;
     hotTransfer.assign(hot->GetNp2(ir),0);
@@ -245,7 +282,6 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
         hotTransfer[left/hot->GetNp1(ir)]+=amount;
         if (right>=split) reTransfer[(right-split)/runaway->GetNp1(ir)]+=amount;
     };
-    const double temperature=u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir];
     double bulkTheta=temperature/Constants::mc2inEV;
     Vector bulkReference;
     if (fittedFlux && kineticTemperature && (followBulk || orbits.front().reference.empty()))
@@ -286,11 +322,19 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                 std::copy(bulkReference.begin(),bulkReference.end(),o.reference.begin()+j*bulkReference.size());
             o.referenceFlux=electronFlux(o.reference.data());
         }
-        Vector b;
-        b.reserve(o.samples.size());
-        for (auto s:o.samples) b.push_back((1-s.fraction)*values[s.cell]+s.fraction*values[s.neighbour]);
-        std::vector<BraamsKarney::Face> flux;
-        if (o.reference.empty()) flux=electronFlux(b.data());
+        Vector source;
+        auto &b=reuse ? sourceWork : source;
+        if (!same) {
+            b.clear();
+            b.reserve(o.samples.size());
+            for (auto s:o.samples) b.push_back((1-s.fraction)*values[s.cell]+s.fraction*values[s.neighbour]);
+        }
+        std::vector<BraamsKarney::Face> fresh;
+        auto &flux=reuse ? fluxWork : fresh;
+        if (o.reference.empty()) {
+            if (!reuse) flux=electronFlux(b.data());
+            else if (!same) o.kernel.FittedFluxInto(flux,b.data(),logLambda,theta);
+        }
         else if (prescribedReference==2) flux=o.referenceFlux;
         else {
             // Affine tangent Q(f,F0) + Q(F0,f-F0), including the
@@ -311,7 +355,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                 }
             }
         }
-        AddIons(o,flux,u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir]);
+        if (!same) AddIons(o,flux,temperature,rates);
         BKProfile::Timer assemblyTimer(BKProfile::Get().assembly);
         for (const auto &face:flux) {
             int left=o.samples[face.left].cell, right=face.right<0?-1:o.samples[face.right].cell;
@@ -331,6 +375,9 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                     fieldTransfer+=2*M_PI*net;
                     record(left,right,2*M_PI*net);
                 }
+                // Re-evaluate the residual and transfers on every call.
+                // Only the identical sparse matrix is already available.
+                if (same) continue;
             }
             for (auto [k,v]:face.stencil) {
                 const double amount=v*face.area*o.weight;
@@ -347,6 +394,12 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                 if (sample.fraction!=0) add(sample.neighbour,amount*sample.fraction);
             }
         }
+    }
+    if (cache) {
+        lastTemperature=temperature;
+        lastLog=logLambda;
+        lastRates=std::move(rates);
+        cacheValid=true;
     }
 }
 
