@@ -94,3 +94,51 @@ python3 tests/bk/interface.py build/bk-transfer --split 20
 
 See the [drift and beam regression](../physics/bk_relaxation/README.md)
 for the reference measurements and numerical limitations.
+
+## Prescribed cooling on a kinetic cylinder
+
+[The inductive example](inductive.py) starts at 10 keV and 1 MA/m² on a
+single cylindrical surface. It uses a 100 µs exponential temperature decay,
+an 80 × 8 grid split at p = 1.2 and four BK harmonics. Seven 2 µs steps
+exercise the coupled field and drag. This short interval tests the equations
+before the cold hold. Run the following from the repository root with the
+build and environment above.
+
+```bash
+python3 -B tests/bk/test_cooling.py
+```
+
+All cooling controls are optional. The hot grid uses an inward upwind flux
+with velocity −ν p [1 − (p/p_Q)²]² below `cooling_cutoff` and zero above.
+The example sets p_Q = 0.8. Choose one drive for a given run.
+
+* A scalar `cooling_rate` in s⁻¹ acts until `cooling_duration` in seconds.
+* `ds.collisions.setCoolingSchedule(times, rates)` takes N+1 increasing
+  local time edges in seconds and N nonnegative rates in s⁻¹. Each actual
+  timestep averages the overlap with all intervals. The rate vanishes
+  outside the schedule.
+* `ds.collisions.setCoolingFeedback(1e7)` solves for `eqsys/cooling_nu`
+  with a gain in s⁻¹. This needs one cylindrical cell, prescribed
+  `T_cold`, nonlinear evolution and a cutoff above 0.2. In cells below
+  p = 0.2, let E be kinetic energy in eV and take μ and V as its mean
+  and variance in a Maxwell–Jüttner target at the prescribed T on those
+  cells. The frequency is the positive part of the gain times
+  ∑ (E − μ) f_hot ΔV divided by the previous total density and V/T.
+  The term can cool during a temperature hold. A Maxwellian bath at
+  the target temperature has zero centered moment.
+
+Use either scheduled or feedback cooling without kinetic atomic losses.
+`ds.collisions.bk_thermal_log = True` selects the thermal logarithm for
+FULL BK with ion scattering, prescribed temperature and
+`LNLAMBDA_THERMAL`. Omit a fixed kinetic log and atomic losses in this
+mode. The default BK logarithm stays fixed.
+
+[The checks](test_cooling.py) compare fractional and multi-interval
+overlap, thermal and fixed logarithms at constant temperature, and a
+prescribed replay of the actual implicit frequencies. They reconstruct
+the feedback moment, the charge inventory, signed transfer and induction
+equation. [The linked probe](coupled.cpp) differentiates the installed
+equations, including the inactive hot-tail source and cooling branches.
+A core-only perturbation reaches the upper grid through evolving BK
+coefficients. The probe compares forward and centered differences there
+after startup interpolation has settled.
