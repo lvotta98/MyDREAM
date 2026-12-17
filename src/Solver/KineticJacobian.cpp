@@ -45,6 +45,7 @@ void SolverNonLinear::RefineKineticStep(int depth) {
     Array base(n),trial(n),b(dx,dx+n);
     const double norm=std::sqrt(dot(b,b));
     if (!(norm>0) || !std::isfinite(norm)) return;
+    ++residuals;
     for (auto &block:kinetic)
         unknown_equations->at(block.id)->SetVectorElements(base.data()+block.start,unknowns);
     WorkVec v(petsc_dx),product(petsc_dx),rounding(petsc_dx),sol(petsc_dx);
@@ -73,6 +74,8 @@ void SolverNonLinear::RefineKineticStep(int depth) {
         MatMult(jacobian->mat(),v.v,rounding.v);
         StoreSolution(trial.data());
         RebuildTerms(t,dt);
+        ++krylovProducts;
+        ++residuals;
         Array finiteDifference(n);
         for (auto &block:kinetic) {
             Array r(block.size);

@@ -3,6 +3,7 @@
  * the linear solvers of PETSc.
  */
 #include <iostream>
+#include <cstdlib>
 
 #include <string>
 #include <vector>
@@ -34,6 +35,8 @@ SolverNonLinear::SolverNonLinear(
 	maxiter(maxiter), reltol(reltol), checkResidual(checkResidual),
 	saveStatistics(saveStatistics) {
 
+    const auto *flag = std::getenv("DREAM_BK_PROFILE");
+    profile = flag && std::string(flag) == "1";
     this->timeKeeper = new FVM::TimeKeeper("Solver non-linear");
     this->timerTot = this->timeKeeper->AddTimer("total", "Total time");
     this->timerRebuild = this->timeKeeper->AddTimer("rebuildtot", "Rebuild coefficients");
@@ -46,6 +49,11 @@ SolverNonLinear::SolverNonLinear(
  * Destructor.
  */
 SolverNonLinear::~SolverNonLinear() {
+    if (profile)
+        std::fprintf(stderr, "SOLVER_PROFILE attempts=%zu iterations=%zu krylov=%zu "
+            "factorizations=%zu pattern_changes=%zu residuals=%zu kinetic_checks=%zu max_kinetic_ratio=%.12g\n",
+            attempts, iterations, krylovProducts, factorizations, patternChanges,
+            residuals, kineticChecks, maxAcceptedRatio);
 	Deallocate();
 
     delete this->timeKeeper;
@@ -198,6 +206,7 @@ bool SolverNonLinear::IsResidualConverged() {
     if (!requireKineticResidual) RebuildTerms(t,dt);
     real_t *accepted;
     VecGetArray(petsc_F,&accepted);
+    ++residuals;
     BuildVector(t,dt,accepted,jacobian);
     VecRestoreArray(petsc_F,&accepted);
     if (diag_prec) diag_prec->RescaleRHSVector(petsc_F);
@@ -290,6 +299,8 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
 
 bool SolverNonLinear::KineticResidualConverged() {
     if (!requireKineticResidual) return true;
+    ++kineticChecks;
+    kineticRatio = 0;
     RebuildTerms(t,dt);
     for (auto name:{OptionConstants::UQTY_F_HOT,OptionConstants::UQTY_F_RE}) {
         if (!unknowns->HasUnknown(name)) continue;
@@ -313,6 +324,7 @@ bool SolverNonLinear::KineticResidualConverged() {
                 if (std::abs(residual[i])*dt>error) {error=std::abs(residual[i])*dt;worst=i;}
             }
             const real_t tolerance=convChecker->GetAbsoluteTolerance(id)+reltol*scale;
+            if (tolerance > 0) kineticRatio = std::max(kineticRatio, error/tolerance);
             if (error>tolerance) {
                 if (this->GetIteration()+3>=this->MaxIter()) {
                     auto *m=grid->GetMomentumGrid(ir);
@@ -327,10 +339,12 @@ bool SolverNonLinear::KineticResidualConverged() {
             offset+=cells;
         }
     }
+    maxAcceptedRatio = std::max(maxAcceptedRatio, kineticRatio);
     return true;
 }
 
 void SolverNonLinear::_InternalSolve() {
+    ++attempts;
     const int_t depth=eqsys->GetSettings()->GetInteger("solver/anderson_depth");
     if (depth<0 || depth>12) throw SolverException("Anderson history must be between 0 and 12.");
     std::vector<size_t> ends;
@@ -414,6 +428,7 @@ void SolverNonLinear::StoreSolution(const real_t *x) {
  * Calculate the next Newton step to take.
  */
 const real_t *SolverNonLinear::TakeNewtonStep() {
+    ++iterations;
     this->timeKeeper->StartTimer(timerRebuild);
 	this->RebuildTerms(this->t, this->dt);
     this->timeKeeper->StopTimer(timerRebuild);
@@ -422,6 +437,7 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
     this->timeKeeper->StartTimer(timerResidual);
 	real_t *fvec;
 	VecGetArray(this->petsc_F, &fvec);
+    ++residuals;
 	this->BuildVector(this->t, this->dt, fvec, this->jacobian);
 	VecRestoreArray(this->petsc_F, &fvec);
     this->timeKeeper->StopTimer(timerResidual);
@@ -449,6 +465,14 @@ const real_t *SolverNonLinear::TakeNewtonStep() {
 
 	// Solve J*dx = F
     this->timeKeeper->StartTimer(timerInvert);
+    if (profile) {
+        PetscObjectState pattern;
+        MatGetNonzeroState(jacobian->mat(), &pattern);
+        if (!factorizations || pattern != lastPattern || (iteration == 2 && nTimeStep == 1))
+            ++patternChanges;
+        lastPattern = pattern;
+    }
+    ++factorizations;
     inverter->Invert(this->jacobian, &this->petsc_F, &this->petsc_dx);
 
     if (inverter->GetReturnCode() != 0) {

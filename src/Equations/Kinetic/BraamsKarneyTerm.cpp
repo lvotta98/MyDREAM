@@ -1,4 +1,5 @@
 #include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
+#include "BraamsKarneyProfile.hpp"
 #include "DREAM/Constants.hpp"
 #include "DREAM/EquationSystem.hpp"
 #include "DREAM/Settings/Settings.hpp"
@@ -153,6 +154,7 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
 
 void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double temperature) {
     if (!ions) return;
+    BKProfile::Timer timer(BKProfile::Get().ions);
     const auto &p=o.kernel.Momentum(), &x=o.kernel.Pitch();
     const int np=p.size();
     const auto *settings=ions->GetCollisionQuantitySettings();
@@ -225,6 +227,7 @@ double BKSurface::MatchBulkTemperature(double target,Vector &shape) const {
 }
 
 void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
+    BKProfile::Timer timer(BKProfile::Get().rebuild);
     if (thermalLog) {
         logLambda=ions->GetLnLambdaEE()->evaluateLnLambdaT(ir);
         if (!(logLambda>0 && std::isfinite(logLambda)))
@@ -309,6 +312,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
             }
         }
         AddIons(o,flux,u->GetUnknownData(OptionConstants::UQTY_T_COLD)[ir]);
+        BKProfile::Timer assemblyTimer(BKProfile::Get().assembly);
         for (const auto &face:flux) {
             int left=o.samples[face.left].cell, right=face.right<0?-1:o.samples[face.right].cell;
             if (left==right) continue;
@@ -357,6 +361,7 @@ void BKSurface::Residual(int row,double *out) const {
 
 bool BKSurface::MatrixElements(int row,len_t col,FVM::Matrix *mat) const {
     if (col!=hotId && (!runaway || col!=reId)) return false;
+    BKProfile::Timer timer(BKProfile::Get().matrix);
     int begin=col==hotId?0:split,end=col==hotId?split:values.size();
     auto add=[&](int i,int k,double v) {if (k>=begin && k<end) mat->SetElement(i+(row==2?ir:row==1?reOffset:hotOffset),k-begin+(col==hotId?hotOffset:reOffset),v);};
     if (row==2) {

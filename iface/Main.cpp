@@ -4,6 +4,8 @@
 
 
 #include <cmath>
+#include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <H5Cpp.h>
 #include <string>
@@ -227,12 +229,17 @@ int main(int argc, char *argv[]) {
     }
 
     if (sim != nullptr) {
+        const auto start = std::chrono::steady_clock::now();
         try {
             sim->Save();
         } catch (H5::FileIException &ex) {
             DREAM::IO::PrintError(ex.getDetailMsg().c_str());
             exit_code = 4;
         }
+        const auto *flag = std::getenv("DREAM_BK_PROFILE");
+        if (flag && std::string(flag) == "1")
+            std::cerr << "OUTPUT_PROFILE save_s="
+                << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() << std::endl;
     }
 
     // Free the simulation (and all PETSc objects it owns, e.g. KSP

@@ -31,6 +31,12 @@ namespace DREAM {
         len_t timerTot, timerRebuild, timerResidual, timerJacobian, timerInvert;
 
         bool requireKineticResidual = false;
+        bool profile = false;
+        size_t attempts = 0, iterations = 0, factorizations = 0,
+            krylovProducts = 0, residuals = 0, kineticChecks = 0,
+            patternChanges = 0;
+        PetscObjectState lastPattern = 0;
+        real_t kineticRatio = 0, maxAcceptedRatio = 0;
         bool KineticResidualConverged();
         void RefineKineticStep(int);
 		bool checkResidual = true;

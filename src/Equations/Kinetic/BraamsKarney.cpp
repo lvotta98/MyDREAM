@@ -1,6 +1,7 @@
 // Braams & Karney (1989), equations (4)-(8). The signs below define a
 // physical particle flux F*a - D*grad(a). All five potentials carry density.
 #include "DREAM/Equations/Kinetic/BraamsKarney.hpp"
+#include "BraamsKarneyProfile.hpp"
 #include <gsl/gsl_integration.h>
 #include <gsl/gsl_linalg.h>
 #include <algorithm>
@@ -159,6 +160,7 @@ BraamsKarney::BraamsKarney(Vector momentumFaces, Vector pitchFaces, int harmonic
 }
 
 BraamsKarney::Potentials BraamsKarney::SolvePotentials(const double *b) const {
+    BKProfile::Timer timer(BKProfile::Get().potential);
     const int n=np+1;
     Potentials h;
     for (auto &v:h) v.resize(n*modes);
@@ -241,6 +243,7 @@ std::vector<BraamsKarney::Face> BraamsKarney::FittedFlux(const double *b,double 
     if (!(theta>0) || !std::isfinite(theta) || pairKernel.empty())
         throw std::invalid_argument("Invalid temperature or grid for fitted BK flux.");
     auto faces=BuildFlux(b,log,theta,ref);
+    BKProfile::Timer timer(BKProfile::Get().projection);
     const int radial=nx*(np-1);
     Vector de(np);
     for (int i=1;i<np;i++) de[i]=(p[i]-p[i-1])*(p[i]+p[i-1])/(std::hypot(1.,p[i])+std::hypot(1.,p[i-1]));
@@ -326,6 +329,7 @@ std::vector<BraamsKarney::Face> BraamsKarney::BuildFlux(const double *background
     double theta,const double *reference) const {
     if (!(coulombLog>0) || !std::isfinite(coulombLog)) throw std::invalid_argument("Invalid BK Coulomb logarithm.");
     const auto h=SolvePotentials(background);
+    BKProfile::Timer timer(BKProfile::Get().flux);
     Vector velocity(np),isoDrag(np),isoDiffusion(np);
     if (theta>0) {
         Vector isotropic(np),faceSource(np),energySlope(np);
