@@ -89,7 +89,8 @@ void HottailRateTermHighZ::Rebuild(const real_t t, const real_t dt, FVM::Unknown
             dotPc = 0;
         gamma[ir] = -pCrit[ir]*pCrit[ir]*dotPc*fAtPc; // generation rate
         // set derivative of gamma with respect to pCrit (used for jacobian)
-        dGammaDPc[ir] = -(2*pCrit[ir]*dotPc*fAtPc + pCrit[ir]*pCrit[ir]*fAtPc/dt + pCrit[ir]*pCrit[ir]*dotPc*dfdpAtPc);
+        // On the inactive branch the clipped rate is identically zero.
+        dGammaDPc[ir] = pCrit[ir] > pCrit_prev[ir] ? 0 : -(2*pCrit[ir]*dotPc*fAtPc + pCrit[ir]*pCrit[ir]*fAtPc/dt + pCrit[ir]*pCrit[ir]*dotPc*dfdpAtPc);
     }
 }
 
