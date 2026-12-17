@@ -1,5 +1,8 @@
 # DREAM
 
+**BK_COLL** adds nonlinear Braams–Karney collisions and kinetic energy losses.
+See the [operator settings and verification tests](tests/bk/README.md).
+
 ![The DREAM logo](https://raw.githubusercontent.com/chalmersplasmatheory/DREAM/refs/heads/master/media/logo1.png "The DREAM logo")
 
 This directory contains the Disruption Runaway Electron Analysis Model (DREAM)

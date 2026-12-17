@@ -122,5 +122,6 @@ endif()
 
 if (DREAM_BUILD_TESTS)
     add_subdirectory(tests/cxx)
+    add_subdirectory(tests/bk)
 endif ()
 

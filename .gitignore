@@ -1,4 +1,6 @@
 *.h5
+*.hdf5
+*.pdf
 *.swp
 .cache
 .gdb_history
