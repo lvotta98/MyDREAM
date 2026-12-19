@@ -60,8 +60,21 @@ ds.eqsys.j_ohm.setCorrectedConductivity(False)
   suprathermal model. Check the reciprocal energy exchange with its cold bath.
   Replacing the complete electron term in a disjoint model can violate that balance.
 
-The fitted scheme conserves number at shared faces and improves energy
-balance. Check momentum drift, negative cells and regional residuals under
+The fitted scheme conserves number at shared faces. Its scalar energy
+projection solves for every nonzero closed-domain electron energy defect.
+An activation threshold here would suppress the derivative of the tilt
+for small perturbations, while the linearized operator retains it.
+The physical residual and energy sum use a common rate times the
+distribution difference plus an upwind drift, evaluated in long double.
+The frozen sparse matrix still uses double coefficients. Near cancellation
+its row sum can lose precision. Check the physical residual directly.
+
+The native `dream/braamskarney` test includes weak tails at 100 and 10 eV.
+It checks the one-sided derivative at two amplitudes and the closed
+energy moment relative to the one-way energy flow. Repeat the assembled
+test below on platforms where long double has different precision.
+The linearized operator can still generate negative densities in empty
+cells. Check momentum drift, negative cells and regional residuals under
 refinement. In toroidal runs check pitch symmetry, trapped orbit coverage
 and poloidal quadrature separately. A sparse quadrature can miss trapped
 cells entirely. A current above a varying threshold alone cannot establish
@@ -167,9 +180,11 @@ The separate [probe](phase3.cpp) takes a settings file, `rates` or
 with a 1.2 split and matching pitch grids. The rates probe assumes
 2 × 10¹⁹ m⁻³, fixed log 15 or the common thermal log, and also varies
 the ion density at fixed reference density to exercise the log cache.
-The derivative test uses only electron collisions. Treat a weak
-perturbation near a change in the energy correction separately from
-smooth convergence at larger amplitudes.
+The derivative test uses only electron collisions. For each weak tail,
+compare the finite difference with the linear response at two adjacent
+amplitudes above the equilibrium residual floor. At very small amplitudes
+subtraction error can dominate. Check the quadratic remainder separately
+for centered smooth perturbations.
 
 [The checks](test_cooling.py) compare fractional and multi-interval
 overlap, thermal and fixed logarithms at constant temperature, and a

@@ -6,6 +6,7 @@
 #include <gsl/gsl_linalg.h>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 using namespace DREAM;
@@ -282,10 +283,18 @@ std::vector<BraamsKarney::Face> BraamsKarney::Flux(const double *b,double log) c
     return faces;
 }
 namespace {
-    std::array<double,2> transitionRates(double drift,double conductance) {
-        double z=conductance>0 ? drift/conductance : 0.;
-        double small=conductance>0 && std::abs(z)<700 ? conductance*bernoulli(std::abs(z)) : 0.;
-        return {small+std::max(0.,drift),-small+std::min(0.,drift)};
+    long double commonRate(long double drift,long double conductance) {
+        if (!(conductance>0)) return 0;
+        const long double z=std::abs(drift)/conductance;
+        if (z>=700) return 0;
+        if (z<0.001L) return conductance*(1-z/2+z*z*(1.L/12-z*z/720));
+        return conductance*z/std::expm1(z);
+    }
+
+    void updateRates(BraamsKarney::Face &f) {
+        f.common=commonRate(f.drift,f.conductance);
+        f.stencil[0].second=f.common+std::max(0.L,f.drift);
+        f.stencil[1].second=-f.common+std::min(0.L,f.drift);
     }
 }
 std::vector<BraamsKarney::Face> BraamsKarney::FittedFlux(const double *b,double log,double theta,
@@ -311,13 +320,14 @@ void BraamsKarney::FittedFluxInto(std::vector<Face>& faces,const double *b,doubl
     if (ref) {
         if (!test || test->size()!=faces.size()) throw std::invalid_argument("Missing BK test-particle flux.");
         // Implicit derivative of the energy constraint at detailed balance.
-        double defect=0,response=0;
+        long double defect=0,response=0;
         for (int k=0;k<radial;k++) {
             const auto &f=faces[k];
-            const auto &st=(*test)[k].stencil;
-            double e=de[f.right%np],weight=f.area*e;
-            defect+=weight*(st[0].second*b[f.left]+st[1].second*b[f.right]+f.stencil[0].second*ref[f.left]);
-            response+=weight*e*st[0].second*ref[f.left];
+            const auto &base=(*test)[k];
+            long double e=de[f.right%np],weight=f.area*e;
+            defect+=weight*(base.FittedNet(b[f.left],b[f.right])
+                +static_cast<long double>(f.stencil[0].second)*ref[f.left]);
+            response+=weight*e*base.stencil[0].second*ref[f.left];
         }
         if (response>0) for (int k=0;k<radial;k++)
             faces[k].stencil[0].second-=defect/response*de[faces[k].right%np]*(*test)[k].stencil[0].second;
@@ -326,23 +336,23 @@ void BraamsKarney::FittedFluxInto(std::vector<Face>& faces,const double *b,doubl
     // A scalar energy Lagrange multiplier tilts the normal SG rates. Thus the
     // closed-domain energy moment vanishes without introducing negative rates.
     // For a signed Newton trial only the metric of this projection uses f_+.
-    auto moment=[&](double lambda) {
-        double energy=0,scale=0;
+    auto moment=[&](long double lambda) {
+        long double energy=0,scale=0;
         for (int k=0;k<radial;k++) {
             auto &f=faces[k];
-            double e=de[f.right%np];
-            auto rate=optimization>=2 && lambda==0 ?
-                std::array<double,2>{f.stencil[0].second,f.stencil[1].second} :
-                transitionRates(f.drift+lambda*e*f.conductance,f.conductance);
-            double gain=f.area*e*rate[0]*std::max(0.,b[f.left]);
-            double loss=f.area*e*rate[1]*std::max(0.,b[f.right]);
-            energy+=gain+loss;
-            scale+=gain-loss;
+            const long double e=de[f.right%np],d=f.drift+lambda*e*f.conductance;
+            const long double c=lambda==0 ? f.common : commonRate(d,f.conductance);
+            const long double L=std::max(0.,b[f.left]),R=std::max(0.,b[f.right]);
+            const long double up=d*(d>=0 ? L : R);
+            energy+=f.area*e*(c*(L-R)+up);
+            scale+=f.area*e*(c*(L+R)+std::abs(up));
         }
-        return std::pair<double,double>(energy,scale);
+        return std::pair<long double,long double>(energy,scale);
     };
     auto [defect,scale]=moment(0);
-    if (std::abs(defect)<=2e-13*scale) return;
+    // Project every nonzero energy defect. A finite activation threshold
+    // would remove the derivative of the tilt at detailed balance.
+    if (defect==0) return;
     // The first/last occupied energy level can lie at an endpoint of
     // the realizable interval (e.g. a cold delta source).
     bool lower=false,upper=false;
@@ -357,10 +367,11 @@ void BraamsKarney::FittedFluxInto(std::vector<Face>& faces,const double *b,doubl
             if (!lower) f.stencil[0].second=0;
             if (!upper) f.stencil[1].second=0;
             f.drift=f.stencil[0].second+f.stencil[1].second;
+            f.common=0;
         }
         return;
     }
-    double lo=0,hi=0,step=1/theta,flo=defect,fhi=defect;
+    long double lo=0,hi=0,step=1.L/theta,flo=defect,fhi=defect;
     // Retain both endpoint evaluations. One is the zero-tilt moment
     // above, the other is already available from the bracket search.
     if (defect>0) {
@@ -372,24 +383,27 @@ void BraamsKarney::FittedFluxInto(std::vector<Face>& faces,const double *b,doubl
         fhi=moment(hi).first;
         for (int k=0;k<60 && fhi<0;k++) { hi*=2; fhi=moment(hi).first; }
     }
-    if (optimization<2) {flo=moment(lo).first; fhi=moment(hi).first;}
     // A safeguarded secant step is fast for near-thermal states. Stop on
     // the energy defect relative to the one-way energy traffic.
-    double lambda=0;
+    long double lambda=0;
     if (flo>0 || fhi<0) throw std::runtime_error("Fitted BK energy projection has no finite bracket.");
-    for (int k=0;k<60;k++) {
+    for (int k=0;k<100;k++) {
         lambda=(lo*fhi-hi*flo)/(fhi-flo);
         if (!(lambda>lo && lambda<hi) || k%5==4) lambda=(lo+hi)/2;
         auto [value,norm]=moment(lambda);
-        if (std::abs(value)<=2e-13*norm) break;
+        if (std::abs(value)<=32*std::numeric_limits<long double>::epsilon()*norm) break;
+        if (k==99 || lambda==lo || lambda==hi) {
+            if (std::abs(value)>2e-13L*norm)
+                throw std::runtime_error("Fitted BK energy projection failed to converge.");
+            break;
+        }
         if (value>0) {hi=lambda; fhi=value;}
         else {lo=lambda; flo=value;}
     }
     for (int k=0;k<radial;k++) {
         auto &f=faces[k];
         f.drift+=lambda*de[f.right%np]*f.conductance;
-        auto rate=transitionRates(f.drift,f.conductance);
-        f.stencil[0].second=rate[0]; f.stencil[1].second=rate[1];
+        updateRates(f);
     }
 }
 void BraamsKarney::BuildFlux(std::vector<Face>& faces,const double *background,double coulombLog,
@@ -397,7 +411,8 @@ void BraamsKarney::BuildFlux(std::vector<Face>& faces,const double *background,d
     if (!(coulombLog>0) || !std::isfinite(coulombLog)) throw std::invalid_argument("Invalid BK Coulomb logarithm.");
     const auto h=SolvePotentials(background);
     BKProfile::Timer timer(BKProfile::Get().flux);
-    Vector velocity(np),isoDrag(np),isoDiffusion(np);
+    Vector velocity(np);
+    std::vector<long double> isoDrag(np),isoDiffusion(np);
     if (theta>0) {
         Vector isotropic(np),faceSource(np),energySlope(np);
         for (int i=0;i<np;i++) for (int j=0;j<nx;j++)
@@ -465,16 +480,22 @@ void BraamsKarney::BuildFlux(std::vector<Face>& faces,const double *background,d
         const bool radial=dir==0;
         const double u=radial?pf[i]:p[i], xi=radial?x[j]:xf[j],s2=1-xi*xi;
         bool directMonopole=radial && theta>0;
-        double friction=directMonopole?isoDrag[i]:0, diagonal=directMonopole?isoDiffusion[i]:0, mixed=0;
+        // Keep the original accumulation precision on unfitted faces.
+        auto accumulate=[&](auto &value,double increment) {
+            value=theta>0 ? value+increment : static_cast<double>(value)+increment;
+        };
+        long double friction=directMonopole?isoDrag[i]:0, diagonal=directMonopole?isoDiffusion[i]:0;
+        double mixed=0;
         for (int l=directMonopole?1:0;l<modes;l++) {
             const auto &c=coeff[dir][i*modes+l];
             const auto &a=angularBasis[dir][j*modes+l];
             mixed+=s2*c.mixed*a[1];
             if (radial) {
-                friction+=c.drag*a[0]; diagonal+=c.diffusion*a[0];
+                accumulate(friction,c.drag*a[0]);
+                accumulate(diagonal,c.diffusion*a[0]);
             } else {
-                friction+=s2*c.drag*a[1];
-                diagonal+=s2*(c.diffusion*a[0]+c.angular*(s2*a[2]-xi*a[1]));
+                accumulate(friction,s2*c.drag*a[1]);
+                accumulate(diagonal,s2*(c.diffusion*a[0]+c.angular*(s2*a[2]-xi*a[1])));
             }
         }
         const int right=j*np+i, left=right-(radial?1:np);
@@ -483,13 +504,13 @@ void BraamsKarney::BuildFlux(std::vector<Face>& faces,const double *background,d
         f.left=left;
         f.right=right;
         f.area=area*rate;
-        f.drift=f.conductance=0;
+        f.drift=f.conductance=f.common=0;
         f.stencil.clear();
         if (radial && i==np) {
             // DREAM BC_F_0 places the zero ghost one centre spacing beyond
             // the last centre. Average the tangential gradient with that ghost.
             f.right=-1;
-            f.stencil.emplace_back(left,std::max(0.,friction)+diagonal/(p[np-1]-p[np-2]));
+            f.stencil.emplace_back(left,std::max(0.,double(friction))+double(diagonal)/(p[np-1]-p[np-2]));
             gradient(f,x,j,np-1,np,-.5*mixed);
             continue;
         }
@@ -510,12 +531,12 @@ void BraamsKarney::BuildFlux(std::vector<Face>& faces,const double *background,d
                 double slope=radial ? -velocity[i]/theta : 0.;
                 f.stencil.emplace_back(left,bernoulli(-slope*spacing)*(friction-diagonal*slope));
             } else {
-                double conductance=diagonal/spacing;
+                const long double conductance=diagonal/spacing;
                 f.drift=friction;
-                f.conductance=std::max(0.,conductance);
-                auto rates=transitionRates(f.drift,f.conductance);
-                f.stencil.emplace_back(left,rates[0]);
-                f.stencil.emplace_back(right,rates[1]);
+                f.conductance=std::max(0.L,conductance);
+                f.stencil.emplace_back(left,0.);
+                f.stencil.emplace_back(right,0.);
+                updateRates(f);
             }
             continue;
         }

@@ -16,7 +16,13 @@ namespace DREAM {
             int left, right;
             double area;
             std::vector<std::pair<int,double>> stencil;
-            double drift=0, conductance=0;
+            // Fitted physical flux = common*(aL-aR) + drift*a_upwind.
+            // Keep the low bits until this subtraction, even though the
+            // two entries of the frozen solver matrix are doubles.
+            long double drift=0, conductance=0, common=0;
+            long double FittedNet(long double aL, long double aR) const {
+                return common*(aL-aR) + drift*(drift>=0 ? aL : aR);
+            }
         };
         BraamsKarney(Vector momentumFaces, Vector pitchFaces, int modes);
         void SetAbsorbingOuterFace() { absorbingOuter=true; }

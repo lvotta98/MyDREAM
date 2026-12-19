@@ -5,6 +5,58 @@
 #include <numeric>
 
 namespace {
+    // A weak positive tail in initially empty cells probes the derivative
+    // of the energy constraint below the old activation threshold.
+    std::pair<double,double> weakTail(double temperature) {
+        using Kernel = DREAM::BraamsKarney;
+        const int np=120, nx=8;
+        const double theta=temperature/510998.95;
+        Kernel::Vector pf(np+1), xf(nx+1), base, tail;
+        for (int i=0;i<=np;i++) pf[i]=1.8*std::pow(double(i)/np,1.55);
+        for (int j=0;j<=nx;j++) xf[j]=2.*j/nx-1.;
+        Kernel kernel(pf,xf,6);
+        kernel.PrepareFittedFlux();
+        const auto &vol=kernel.Volumes();
+        for (double x:kernel.Pitch()) for (double p:kernel.Momentum()) {
+            double r=(p-1.2)/.15;
+            base.push_back(std::exp(-p*p/(theta*(1+std::hypot(1.,p)))));
+            tail.push_back((.6+.3*x)*std::pow(std::max(0.,1-r*r),3));
+        }
+        auto normalize=[&](Kernel::Vector &f,double n) {
+            double total=2*M_PI*std::inner_product(f.begin(),f.end(),vol.begin(),0.);
+            for (double &v:f) v*=n/total;
+        };
+        normalize(base,2e19);
+        normalize(tail,2e13);
+        const auto test=kernel.FittedFlux(base.data(),15.,theta);
+        const auto field=kernel.FittedFlux(tail.data(),15.,theta,base.data(),&test);
+        double worst=0.,balance=0.;
+        for (double h:{.01,.005}) {
+            auto state=base;
+            for (size_t i=0;i<state.size();i++) state[i]+=h*tail[i];
+            const auto full=kernel.FittedFlux(state.data(),15.,theta);
+            long double energy=0,traffic=0,defect=0,norm=0;
+            for (size_t k=0;k<full.size();k++) {
+                const auto &face=full[k];
+                int l=face.left, r=face.right;
+                long double flux=face.FittedNet(state[l],state[r]);
+                long double fd=(flux-test[k].FittedNet(base[l],base[r]))/h;
+                long double linear=test[k].FittedNet(tail[l],tail[r])
+                    +field[k].stencil[0].second*base[l];
+                defect+=face.area*std::abs(fd-linear);
+                norm+=face.area*std::abs(linear);
+                double a=kernel.Momentum()[l%np], b=kernel.Momentum()[r%np];
+                double w=face.area*(b-a)*(b+a)/(std::hypot(1.,a)+std::hypot(1.,b));
+                energy+=w*flux;
+                traffic+=w*(face.stencil[0].second*state[l]-face.stencil[1].second*state[r]);
+            }
+            if (!(norm>0 && traffic>0 && defect>=0 && std::isfinite(energy))) return {1,1};
+            worst=std::max(worst,double(defect/norm));
+            balance=std::max(balance,double(std::abs(energy)/traffic));
+        }
+        return {worst,balance};
+    }
+
     // Collision-only equilibrium check on the same graded cylindrical grids as
     // tests/physics/bk_relaxation. Return rates per reference thermal time.
     std::pair<double,double> driftingResidual(int np, int nx) {
@@ -95,6 +147,14 @@ bool DREAMTESTS::_DREAM::BraamsKarney::Run(bool) {
         if (std::abs(energy)>1e-10*throughput) {PrintError("Fitted BK violates energy conservation."); return false;}
     }
     PrintOK("Fitted BK preserves nonnegative face rates and the closed energy moment.");
+    for (double T:{100.,10.}) {
+        auto [relative,energy]=weakTail(T);
+        PrintStatus("Weak BK tail %.0f eV: face error %.6e, energy defect %.6e",T,relative,energy);
+        if (!(relative<1e-5 && energy<2e-14)) {
+            PrintError("Weak BK tail derivative or closed energy balance failed.");
+            return false;
+        }
+    }
     double coarse = 0.;
     for (auto [npTest,nxTest] : {std::pair{24,16}, {48,16}, {24,32}, {48,32}, {96,64}}) {
         auto [error, momentumRate] = driftingResidual(npTest, nxTest);

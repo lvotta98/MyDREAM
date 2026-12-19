@@ -201,7 +201,12 @@ void BKSurface::AddIons(Orbit &o,std::vector<BraamsKarney::Face>& f,double tempe
             // fitted electron face. Keep the drift separate from stiff diffusion.
             face.stencil[0].second+=(std::max(0.,drag)+diffusion/spacing)/rate;
             face.stencil[1].second+=(std::min(0.,drag)-diffusion/spacing)/rate;
-            face.drift+=drag/rate;
+            const long double ion=drag/rate;
+            // Opposing drifts contribute to both one-way rates.
+            face.common+=diffusion/spacing/rate;
+            if ((face.drift>0 && ion<0) || (face.drift<0 && ion>0))
+                face.common+=std::min(std::abs(face.drift),std::abs(ion));
+            face.drift+=ion;
             continue;
         }
         face.stencil.emplace_back(face.left,(w*drag+diffusion/spacing)/rate);
@@ -369,10 +374,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
                 // Evaluate the flux before its divergence. Summing matrix rows
                 // first loses the much smaller physical transport in a cold,
                 // almost isotropic plasma at the trapped-passing boundary.
-                const double small=std::min(face.stencil[0].second,-face.stencil[1].second);
-                double net=small*(values[left]-values[right])
-                    +face.drift*values[face.drift>=0?left:right];
-                net*=face.area*o.weight;
+                const double net=face.FittedNet(values[left],values[right])*face.area*o.weight;
                 fieldResidual[left]+=net/volume[left];
                 fieldResidual[right]-=net/volume[right];
                 if (interface) {
