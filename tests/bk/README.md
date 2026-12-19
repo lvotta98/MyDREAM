@@ -8,6 +8,30 @@ assembles those fluxes on each radius across the hot and runaway grids.
 Momentum is in units of electron rest mass times the speed of light.
 The distribution integrates to the electron density in m⁻³.
 
+## Controlled cooling experiments
+
+The default `ds.collisions.cooling_profile` is `COOLING_RADIAL`. The two
+optional values in `DREAM.Settings.CollisionHandler` apply on one cylindrical
+surface with the two FULL grids, zero `p_core`, prescribed temperature and
+either feedback or a prescribed rate schedule. Use nonlinear iteration.
+
+* `COOLING_SMOOTH` replaces the compact polynomial by
+  $\exp[-2x^2/(1-x^2)]$ for $x=p/p_Q<1$ and zero beyond the cutoff.
+* `COOLING_BALANCED` leaves the radial term intact and compensates its
+  discrete parallel impulse by adjacent angular transfers at the donating
+  momentum. The cutoff must be a face. The common direction is the sign of
+  the lost momentum. Weight each allowed move by positive donor content
+  times $1-\xi_{face}^2$ and normalize with the actual change of $p\xi$.
+  At fixed momentum the correction preserves density and energy. A nonzero
+  demand without a donor rejects the step. Check negativity independently.
+  This control can fail even with a small moment defect.
+
+Build `dreami` and `bk_checks`, then run
+`python3 -B tests/bk/test_cooling_controls.py -v` with the environment in
+[recovery.md](recovery.md). The [assembly probe](cooling_controls.cpp)
+checks signs, support, moments and derivatives. These options are for
+testing dependence on the cooling prescription.
+
 ## Choosing the operator
 
 Stock collisions remain the default. The closed-cylinder benchmarks use
@@ -131,7 +155,21 @@ Use either scheduled or feedback cooling without kinetic atomic losses.
 `ds.collisions.bk_thermal_log = True` selects the thermal logarithm for
 FULL BK with ion scattering, prescribed temperature and
 `LNLAMBDA_THERMAL`. Omit a fixed kinetic log and atomic losses in this
-mode. The default BK logarithm stays fixed.
+mode. The default BK logarithm stays fixed. The same thermal option
+works for the two prescribed references on one cylinder with both FULL
+grids, prescribed density and temperature, matching pitch faces, zero
+`p_core` and fitted fluxes. The reference cache tracks density,
+temperature and the active logarithm. See [recovery](recovery.md).
+
+Run `python3 -B tests/bk/test_phase3.py` after building `bk_checks`.
+The separate [probe](phase3.cpp) takes a settings file, `rates` or
+`derivative`, and an output CSV path. Use the Q300 single D cylinder
+with a 1.2 split and matching pitch grids. The rates probe assumes
+2 × 10¹⁹ m⁻³, fixed log 15 or the common thermal log, and also varies
+the ion density at fixed reference density to exercise the log cache.
+The derivative test uses only electron collisions. Treat a weak
+perturbation near a change in the energy correction separately from
+smooth convergence at larger amplitudes.
 
 [The checks](test_cooling.py) compare fractional and multi-interval
 overlap, thermal and fixed logarithms at constant temperature, and a

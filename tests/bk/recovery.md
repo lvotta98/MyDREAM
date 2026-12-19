@@ -30,11 +30,27 @@ ds.solver.kinetic_residual_tol = 1e-8
 ds.save('settings.h5')
 ```
 
+For scheduled drag, leave `cooling_gain` at zero and call
+`ds.collisions.setCoolingSchedule(edges, rates)`. Use a prescribed
+temperature, `p_core=0`, and omit the tolerance for `cooling_nu` since the
+scalar equation is absent. Each interval rate is averaged over the actual
+step, including a retry or a split. With profiling enabled,
+`COOLING_ACCEPT` reports the time and applied rate of each accepted solve.
+The [scheduled tests](test_cooling_controls.py) cover alternate solution,
+bisection and exhaustion for BK and stock FULL.
+
+The [prescribed-reference fixture](test_phase3.py) repeats these tests
+for reference modes 1 and 2, both with feedback and with a fixed schedule.
+Use fitted fluxes with matching pitch faces, prescribed density and
+temperature, `p_core=0` and the default radial drag on one cylinder.
+Keep both FULL kinetic grids active. The same rebuilt kinetic checks
+apply on both grids. Only feedback solves the projected scalar equation.
+
 ## Acceptance and recovery
 
 The opt-in path uses nonlinear MKL without another linear backup, constant
-`nt` with every state saved, FULL BK or FULL test-particle collisions, two
-grids and implicit cooling on one cylindrical surface. It has been exercised
+`nt` with every state saved, FULL BK, a prescribed BK reference or stock FULL, two
+grids and feedback or scheduled cooling on one cylindrical surface. It has been exercised
 with prescribed, fully ionized deuterium and a prescribed temperature,
 TCDF electric advection and a self-consistent field. The cooling controls
 exclude kinetic atomic losses. No change to the adaptive neutral-quench
@@ -51,12 +67,13 @@ policy is needed.
    periodically. Potentials and fluxes follow the current distribution.
    The chord approximation only changes the correction.
 3. After the ordinary Newton update test, rebuild the equations at the
-   candidate state. Test the actual projected cooling equation and, separately
+   candidate state. When solving for the frequency, test the actual projected
+   cooling equation on both branches. In both modes, separately
    on each kinetic grid and radius, require
    `dt max |R| <= atol + kinetic_residual_tol max(|f|, |f_previous|)`.
    DREAM's generic residual warnings remain separate. Verify regional
    particle balances, positivity, induction and core temperature independently.
-4. An iteration limit, failed factorization, failed chord solve or nonfinite
+4. An infeasible pitch correction, iteration limit, failed factorization, failed chord solve or nonfinite
    kinetic residual triggers rollback. Restore the accepted unknowns,
    discard the failed correction history and factors, and try the alternate
    solver at the same endpoint. If both attempts fail, bisect the interval

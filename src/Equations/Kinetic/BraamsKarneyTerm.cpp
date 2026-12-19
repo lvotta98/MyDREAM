@@ -37,14 +37,17 @@ BKSurface::BKSurface(EquationSystem *eq,Settings *s,len_t ir,len_t hOff,len_t rO
       atomicPower(eq->losses || s->GetBool("eqsys/T_cold/kinetic_atomic_power")),
       kineticTemperature(s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_KINETIC),
       thermalLog(s->GetBool("collisions/loss_thermal_log") || s->GetBool("collisions/bk_thermal_log")) {
+    prescribedReference=s->GetInteger("collisions/bk_prescribed_reference");
+    const bool prescribedLogAllowed = prescribedReference && runaway && hot->GetNr()==1 &&
+        s->GetInteger("radialgrid/type")==OptionConstants::RADIALGRID_TYPE_CYLINDRICAL &&
+        !s->GetReal("collisions/p_core");
     if (s->GetBool("collisions/bk_thermal_log") && (!ions || eq->losses ||
-        s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK ||
+        (s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK && !prescribedLogAllowed) ||
         s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
         s->GetInteger("collisions/lnlambda")!=OptionConstants::COLLQTY_LNLAMBDA_THERMAL ||
         s->GetReal("collisions/kinetic_log")!=0 ||
         s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED))
-        throw SettingsException("Thermal BK logarithm requires prescribed temperature, FULL BK with ions, thermal log and no kinetic losses.");
-    prescribedReference=s->GetInteger("collisions/bk_prescribed_reference");
+        throw SettingsException("Thermal BK logarithm requires prescribed temperature, FULL BK or its prescribed cylindrical reference with ions, thermal log and no kinetic losses.");
     if (prescribedReference && (prescribedReference<1 || prescribedReference>2 || followBulk || !fittedFlux ||
         s->GetInteger("collisions/kinetic_ee")!=OptionConstants::KINETIC_EE_BK_LINEARIZED ||
         s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED ||
@@ -302,7 +305,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
         auto electronFlux=[&](const double *b,const double *ref=nullptr) {
             return fittedFlux ? o.kernel.FittedFlux(b,logLambda,theta,ref,ref?&o.referenceFlux:nullptr) : o.kernel.Flux(b,logLambda);
         };
-        if (prescribedReference && (temperature!=cachedTemperature || density!=cachedDensity)) {
+        if (prescribedReference && (temperature!=cachedTemperature || density!=cachedDensity || logLambda!=cachedLog)) {
             // Use the physical density on this pair of native grids. The cylinder
             // has one orbit and the hot and receiver pitch faces coincide in the pilot.
             Vector shape;
@@ -316,6 +319,7 @@ void BKSurface::Rebuild(FVM::UnknownQuantityHandler *u) {
             o.referenceFlux=electronFlux(o.reference.data());
             cachedTemperature=temperature;
             cachedDensity=density;
+            cachedLog=logLambda;
         }
         if (followBulk) {
             for (size_t j=0;j<o.kernel.Pitch().size();j++)

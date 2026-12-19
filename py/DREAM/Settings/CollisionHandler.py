@@ -204,10 +204,12 @@ class CollisionHandler:
     
     def verifySettings(self):
         """Validate the kinetic collision, core reconstruction and pulse settings."""
-        if self.bk_thermal_log and (self.kinetic_ee != KINETIC_EE_BK or not self.bk_ions
+        prescribed = (self.kinetic_ee == KINETIC_EE_BK_LINEARIZED
+                      and self.bk_prescribed_reference in (1, 2) and not self.p_core)
+        if self.bk_thermal_log and ((self.kinetic_ee != KINETIC_EE_BK and not prescribed) or not self.bk_ions
                 or self.kinetic_losses or self.kinetic_log or self.lnlambda != LNLAMBDA_THERMAL
                 or self.collfreq_mode != COLLFREQ_MODE_FULL):
-            raise ValueError('bk_thermal_log requires full BK with ions, thermal log and no atomic losses or fixed kinetic log')
+            raise ValueError('bk_thermal_log requires full BK or a prescribed BK reference with ions, thermal log and no atomic losses or fixed kinetic log')
         t, q = self.cooling_times, self.cooling_rates
         if type(self.cooling_profile) is not int or self.cooling_profile not in (
                 COOLING_RADIAL, COOLING_SMOOTH, COOLING_BALANCED):

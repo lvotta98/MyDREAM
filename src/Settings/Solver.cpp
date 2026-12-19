@@ -69,6 +69,12 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
     const auto chord = s->GetInteger("solver/kinetic_chord");
     if (s->GetBool("solver/kinetic_recovery")) {
         const auto model = s->GetInteger("collisions/kinetic_ee");
+        const bool prescribed = model == OptionConstants::KINETIC_EE_BK_LINEARIZED &&
+            s->GetInteger("collisions/bk_prescribed_reference") != 0 &&
+            eqsys->HasHotTailGrid() && eqsys->GetHotTailGrid()->GetNr()==1 &&
+            s->GetInteger("radialgrid/type")==OptionConstants::RADIALGRID_TYPE_CYLINDRICAL &&
+            !s->GetReal("collisions/p_core") && !s->GetInteger("collisions/cooling_profile") &&
+            !eqsys->losses;
         const auto a = s->GetInteger("solver/anderson_depth");
         const auto k = s->GetInteger("solver/kinetic_krylov");
         if (type != OptionConstants::SOLVER_TYPE_NONLINEAR ||
@@ -76,7 +82,7 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
             s->GetInteger("solver/backupsolver") != OptionConstants::LINEAR_SOLVER_NONE ||
             s->GetInteger("timestep/type") != OptionConstants::TIMESTEPPER_TYPE_CONSTANT ||
             s->GetInteger("collisions/collfreq_mode") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
-            (model != OptionConstants::KINETIC_EE_BK && model != OptionConstants::KINETIC_EE_STOCK) ||
+            (model != OptionConstants::KINETIC_EE_BK && model != OptionConstants::KINETIC_EE_STOCK && !prescribed) ||
             (!eqsys->coolingFeedback && !(eqsys->scheduledCooling &&
                 eqsys->GetHotTailGrid()->GetNr()==1 &&
                 s->GetInteger("radialgrid/type")==OptionConstants::RADIALGRID_TYPE_CYLINDRICAL &&
