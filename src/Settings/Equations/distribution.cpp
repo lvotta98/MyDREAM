@@ -142,6 +142,15 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
     const auto *times=s->GetRealArray("collisions/cooling_times",1,&nt);
     const auto *rates=s->GetRealArray("collisions/cooling_rates",1,&nq);
     const double gain=s->GetReal("collisions/cooling_gain");
+    const auto profile=s->GetInteger("collisions/cooling_profile");
+    if (profile && (profile<1 || profile>2 || !(gain || nq) ||
+        (model!=OptionConstants::KINETIC_EE_BK && model!=OptionConstants::KINETIC_EE_STOCK) ||
+        s->GetInteger("collisions/collfreq_mode")!=OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
+        s->GetReal("collisions/p_core") || !eqsys->HasHotTailGrid() || !eqsys->HasRunawayGrid() ||
+        s->GetInteger("solver/type")!=OptionConstants::SOLVER_TYPE_NONLINEAR ||
+        s->GetInteger("radialgrid/type")!=OptionConstants::RADIALGRID_TYPE_CYLINDRICAL ||
+        grid->GetNr()!=1 || s->GetInteger("eqsys/T_cold/type")!=OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED))
+        throw SettingsException("Cooling controls require two FULL kinetic grids, a single cylinder, prescribed temperature and feedback or scheduled drag.");
     if ((cooling>0 || nt || nq || gain) && grid==eqsys->GetHotTailGrid()) {
         double pc=s->GetReal("collisions/cooling_cutoff"),duration=s->GetReal("collisions/cooling_duration");
         if (gridtype!=OptionConstants::MOMENTUMGRID_TYPE_PXI || pc<=0 ||
@@ -150,12 +159,18 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
         for (len_t ir=0;ir<grid->GetNr();ir++)
             if (pc>grid->GetMomentumGrid(ir)->GetP1_f(grid->GetNp1(ir)))
                 throw SettingsException("Cooling cutoff exceeds the hot momentum domain at radius %zu.",ir);
+        if (profile==2) {
+            auto *g=grid->GetMomentumGrid(0);
+            if (g->GetNp2()<2 || !std::binary_search(g->GetP1_f(),g->GetP1_f()+g->GetNp1()+1,pc))
+                throw SettingsException("Balanced cooling requires resolved pitch and cutoff on a momentum face.");
+        }
         if (gain) {
             if (nt || nq || cooling!=0 || duration!=0 || eqsys->losses || !(pc>.2))
                 throw SettingsException("Feedback requires cutoff >0.2 and no other cooling.");
             auto *fg=eqsys->GetFluidGrid();
             len_t id=eqsys->GetUnknownID("cooling_nu");
             auto *drag=new CoreCooling(grid,0,pc,0);
+            drag->SetProfile(profile);
             drag->UseFeedback(eqsys->GetUnknownHandler(),id);
             eqn->AddTerm(drag);
             auto *moment=new FVM::Operator(fg);
@@ -176,7 +191,9 @@ FVM::Operator *SimulationGenerator::ConstructEquation_f_general(
                 if (!(times[i+1]>times[i]) || !isfinite(times[i+1]) ||
                     !isfinite(rates[i]) || rates[i]<0)
                     throw SettingsException("Invalid cooling interval %zu.",i);
-            eqn->AddTerm(new CoreCooling(grid,pc,times,rates,nq));
+            eqsys->scheduledCooling=new CoreCooling(grid,pc,times,rates,nq);
+            eqsys->scheduledCooling->SetProfile(profile);
+            eqn->AddTerm(eqsys->scheduledCooling);
         } else eqn->AddTerm(new CoreCooling(grid,cooling,pc,duration));
     }
     // Determine whether electric field acceleration should be

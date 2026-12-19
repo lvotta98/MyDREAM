@@ -77,11 +77,16 @@ void SimulationGenerator::ConstructSolver(EquationSystem *eqsys, Settings *s) {
             s->GetInteger("timestep/type") != OptionConstants::TIMESTEPPER_TYPE_CONSTANT ||
             s->GetInteger("collisions/collfreq_mode") != OptionConstants::COLLQTY_COLLISION_FREQUENCY_MODE_FULL ||
             (model != OptionConstants::KINETIC_EE_BK && model != OptionConstants::KINETIC_EE_STOCK) ||
-            !eqsys->coolingFeedback || !eqsys->HasRunawayGrid() ||
+            (!eqsys->coolingFeedback && !(eqsys->scheduledCooling &&
+                eqsys->GetHotTailGrid()->GetNr()==1 &&
+                s->GetInteger("radialgrid/type")==OptionConstants::RADIALGRID_TYPE_CYLINDRICAL &&
+                s->GetInteger("eqsys/T_cold/type")==OptionConstants::UQTY_T_COLD_EQN_PRESCRIBED &&
+                !s->GetReal("collisions/p_core"))) ||
+            !eqsys->HasRunawayGrid() ||
             a < 0 || a > 12 || k < 0 || k > 24 || (a>0)==(k>0) ||
             chord < 1 || chord > 12 || !std::isfinite(s->GetReal("solver/reltol")) ||
             !(s->GetReal("solver/reltol") > 0))
-            throw SettingsException("Kinetic recovery requires two FULL grids with cooling feedback, MKL without backup, constant steps and one acceleration method.");
+            throw SettingsException("Kinetic recovery requires two FULL grids with feedback or scheduled cooling on a single cylinder, MKL without backup, constant steps and one acceleration method.");
     } else if (chord != 1)
         throw SettingsException("Kinetic chord reuse requires kinetic recovery.");
 

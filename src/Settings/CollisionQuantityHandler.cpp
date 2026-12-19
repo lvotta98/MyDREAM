@@ -39,6 +39,7 @@ void SimulationGenerator::DefineOptions_CollisionQuantityHandler(
     s->DefineSetting(MODNAME "/p_core", "Warm-core interface (m_e c), zero disables", (real_t)0.0);
     s->DefineSetting(MODNAME "/bk_thermal_log", "Use the common thermal logarithm for BK with prescribed temperature", false);
     s->DefineSetting(MODNAME "/cooling_gain", "Implicit core temperature feedback gain (s^-1), 0 disables", (real_t)0);
+    s->DefineSetting(MODNAME "/cooling_profile", "Cooling profile: 0 compact radial, 1 smooth radial, 2 pitch balanced", (int_t)0);
     s->DefineSetting(MODNAME "/cooling_times", "Local time edges of cooling intervals (s)", 0, (real_t*)nullptr);
     s->DefineSetting(MODNAME "/cooling_rates", "Cooling frequencies per interval (s^-1)", 0, (real_t*)nullptr);
     s->DefineSetting(MODNAME "/cooling_rate", "Low momentum cooling rate (s^-1)", (real_t)0.0);

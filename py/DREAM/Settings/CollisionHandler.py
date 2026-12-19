@@ -14,6 +14,10 @@ KINETIC_EE_BK_LINEARIZED = 3
 # Add resolved hot-hot collisions to the disjoint suprathermal bath model.
 KINETIC_EE_BK_HOT_SELF = 4
 
+COOLING_RADIAL = 0
+COOLING_SMOOTH = 1
+COOLING_BALANCED = 2
+
 # Collisionality settings
 BREMSSTRAHLUNG_MODE_NEGLECT = 1
 BREMSSTRAHLUNG_MODE_STOPPING_POWER = 2
@@ -69,6 +73,7 @@ class CollisionHandler:
         self.bk_prescribed_reference = 0
         self.p_core = 0.0
         self.cooling_gain = 0.0
+        self.cooling_profile = COOLING_RADIAL
         self.cooling_times = np.array([])
         self.cooling_rates = np.array([])
         self.bk_thermal_log = False
@@ -124,6 +129,7 @@ class CollisionHandler:
         self.loss_table = ''
         self.bk_thermal_log = bool(np.asarray(data.get('bk_thermal_log', False)).item())
         self.cooling_gain = float(np.asarray(data.get('cooling_gain', 0.)).item())
+        self.cooling_profile = np.asarray(data.get('cooling_profile', COOLING_RADIAL)).item()
         self.cooling_times = np.asarray(data.get('cooling_times', []), dtype=float)
         self.cooling_rates = np.asarray(data.get('cooling_rates', []), dtype=float)
         if 'loss_table' in data:
@@ -181,6 +187,7 @@ class CollisionHandler:
             **({'cooling_times': self.cooling_times, 'cooling_rates': self.cooling_rates}
                if self.cooling_times.size else {}),
             **({'cooling_gain': self.cooling_gain} if self.cooling_gain else {}),
+            **({'cooling_profile': self.cooling_profile} if self.cooling_profile else {}),
             'cooling_rate': self.cooling_rate,
             'cooling_cutoff': self.cooling_cutoff,
             'cooling_duration': self.cooling_duration,
@@ -202,6 +209,12 @@ class CollisionHandler:
                 or self.collfreq_mode != COLLFREQ_MODE_FULL):
             raise ValueError('bk_thermal_log requires full BK with ions, thermal log and no atomic losses or fixed kinetic log')
         t, q = self.cooling_times, self.cooling_rates
+        if type(self.cooling_profile) is not int or self.cooling_profile not in (
+                COOLING_RADIAL, COOLING_SMOOTH, COOLING_BALANCED):
+            raise ValueError('Unknown cooling profile')
+        if self.cooling_profile and (not (self.cooling_gain or q.size) or self.p_core or
+                self.collfreq_mode != COLLFREQ_MODE_FULL or self.kinetic_ee not in (KINETIC_EE_BK, KINETIC_EE_STOCK)):
+            raise ValueError('Cooling controls require full BK or stock with feedback or a schedule')
         if not np.isfinite(self.cooling_gain) or self.cooling_gain < 0 or (
                 self.cooling_gain and (t.size or q.size or self.cooling_rate or self.cooling_duration
                                        or self.kinetic_losses or self.cooling_cutoff <= .2)):

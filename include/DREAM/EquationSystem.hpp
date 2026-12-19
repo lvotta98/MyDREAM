@@ -40,6 +40,7 @@ namespace DREAM { class EquationSystem; class Simulation; }
 namespace DREAM {
     class BKAssembly;
     class CoreCoolingFeedback;
+    class CoreCooling;
     class WarmCore;
     class EquationSystem {
     public:
@@ -104,6 +105,7 @@ namespace DREAM {
         std::shared_ptr<BKAssembly> bkAssembly;
         // Non-owning. The operator for cooling_nu owns the moment term.
         CoreCoolingFeedback *coolingFeedback = nullptr;
+        CoreCooling *scheduledCooling = nullptr;  // Non-owning, on the hot grid.
         std::shared_ptr<KineticLosses> losses;
         std::shared_ptr<WarmCore> warmCore;
         EqsysInitializer *initializer=nullptr;

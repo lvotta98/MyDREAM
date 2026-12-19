@@ -15,6 +15,7 @@
 #include "DREAM/Equations/Kinetic/WarmCore.hpp"
 #include "DREAM/Equations/Kinetic/BraamsKarneyTerm.hpp"
 #include "DREAM/Equations/Kinetic/CoreCoolingFeedback.hpp"
+#include "DREAM/Equations/Kinetic/CoreCooling.hpp"
 #include "DREAM/QuitException.hpp"
 
 using namespace DREAM;
@@ -327,6 +328,11 @@ void SolverNonLinear::Solve(const real_t t, const real_t dt) {
             throw ex;
     }
 
+    // This point is reached only after an accepted solve, including retries.
+    if (profile && recovery && eqsys->scheduledCooling)
+        DREAM::IO::PrintInfo("COOLING_ACCEPT t=%.17g rate=%.17g", this->t,
+            eqsys->scheduledCooling->ActiveRate());
+
     // Save basic statistics for step
 	if (this->saveStatistics) {
 		this->solver_time.push_back(this->t);
@@ -342,7 +348,7 @@ bool SolverNonLinear::KineticResidualConverged() {
     ++kineticChecks;
     kineticRatio = 0;
     RebuildTerms(t,dt);
-    if (recovery) {
+    if (recovery && eqsys->coolingFeedback) {
         const auto id = unknowns->GetUnknownID("cooling_nu");
         const real_t nu = unknowns->GetUnknownData(id)[0];
         const real_t error = std::abs(nu - eqsys->coolingFeedback->ProjectedResponse());
